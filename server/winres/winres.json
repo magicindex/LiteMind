@@ -1,0 +1,67 @@
+{
+  "RT_MANIFEST": {
+    "#1": {
+      "0409": {
+        "identity": {
+          "name": "LiteMind.Server",
+          "version": "0.1.8.0"
+        },
+        "description": "弱机智能 LiteMind 服务端",
+        "minimum-os": "win7",
+        "execution-level": "as invoker",
+        "ui-access": false,
+        "auto-elevate": false,
+        "dpi-awareness": "system",
+        "disable-theming": false,
+        "disable-window-filtering": false,
+        "high-resolution-scrolling-aware": false,
+        "ultra-high-resolution-scrolling-aware": false,
+        "long-path-aware": false,
+        "printer-driver-isolation": false,
+        "gdi-scaling": false,
+        "segment-heap": false,
+        "use-common-controls-v6": false
+      }
+    }
+  },
+  "RT_VERSION": {
+    "#1": {
+      "0000": {
+        "fixed": {
+          "file_version": "0.1.8.0",
+          "product_version": "0.1.8.0"
+        },
+        "info": {
+          "0409": {
+            "Comments": "弱机智能 LiteMind Server",
+            "CompanyName": "cyberzero",
+            "FileDescription": "弱机智能 LiteMind 服务端",
+            "FileVersion": "0.1.8",
+            "InternalName": "litemind-server",
+            "LegalCopyright": "Copyright © 2026 cyberzero · Licensed under GPL-3.0",
+            "LegalTrademarks": "",
+            "OriginalFilename": "server.exe",
+            "PrivateBuild": "",
+            "ProductName": "弱机智能 LiteMind",
+            "ProductVersion": "0.1.8",
+            "SpecialBuild": ""
+          },
+          "0804": {
+            "Comments": "弱机智能 LiteMind 服务端",
+            "CompanyName": "cyberzero",
+            "FileDescription": "弱机智能 LiteMind 服务端",
+            "FileVersion": "0.1.8",
+            "InternalName": "litemind-server",
+            "LegalCopyright": "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发",
+            "LegalTrademarks": "",
+            "OriginalFilename": "server.exe",
+            "PrivateBuild": "",
+            "ProductName": "弱机智能 LiteMind",
+            "ProductVersion": "0.1.8",
+            "SpecialBuild": ""
+          }
+        }
+      }
+    }
+  }
+}

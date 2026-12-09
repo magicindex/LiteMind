@@ -1,0 +1,15 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>2026.12.10.4</Version>
+    <Product>弱机智能 LiteMind</Product>
+    <Company>cyberzero</Company>
+    <Authors>cyberzero</Authors>
+    <Copyright>Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发</Copyright>
+    <NeutralLanguage>zh-CN</NeutralLanguage>
+  </PropertyGroup>
+
+</Project>

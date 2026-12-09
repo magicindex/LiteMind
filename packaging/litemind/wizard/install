@@ -1,0 +1,9 @@
+[
+  {
+    "stepTitle": "管理员账号",
+    "items": [
+      { "type": "text", "field": "wizard_admin_username", "label": "管理员用户名", "initValue": "admin" },
+      { "type": "password", "field": "wizard_admin_password", "label": "管理员初始密码（留空则首次打开网页时设置）", "initValue": "" }
+    ]
+  }
+]

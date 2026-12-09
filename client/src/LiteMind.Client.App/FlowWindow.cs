@@ -1,0 +1,1178 @@
+using System;
+using System.Globalization;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Threading;
+using Avalonia.Media;
+using LiteMind.Client.App.Platform.Windows;
+using LiteMind.Client.Core;
+
+namespace LiteMind.Client.App;
+
+/// <summary>客户端积木流程页面：可视化节点、执行一次、现场校准并保存。</summary>
+public sealed class FlowWindow : Window
+{
+    private readonly ServerClient _server;
+    private readonly Func<ProjectDoc, Task> _runOnce;
+    private readonly Action<string> _log;
+    private readonly StackPanel _blocks = new();
+    private readonly TextBlock _status = new();
+
+    private ProjectDoc _project;
+    private int _selected = -1;
+    private bool _running;
+    private VirtualCursorWindow? _virtualPicker;
+    private StepDoc? _clipboard;
+
+    public FlowWindow(ProjectDoc project, ServerClient server, Func<ProjectDoc, Task> runOnce, Action<string> log, WindowsInputService? hooks = null)
+    {
+        _project = project;
+        _server = server;
+        _runOnce = runOnce;
+        _log = log;
+
+        Title = "积木流程 · " + project.Name;
+        Icon = AppIcons.Window;
+        Width = 620;
+        Height = 680;
+        MinWidth = 520;
+        MinHeight = 520;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = new SolidColorBrush(Color.Parse("#F3F6F4"));
+
+        var title = new TextBlock
+        {
+            Text = project.Name,
+            FontSize = 18,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = new SolidColorBrush(Color.Parse("#14201A"))
+        };
+        var hint = new TextBlock
+        {
+            Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标；“拾取坐标”记录固定屏幕位置，“拾取窗口位置”记录相对目标窗口的偏移。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。",
+            FontSize = 12,
+            Margin = new Thickness(0, 4, 0, 10),
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new SolidColorBrush(Color.Parse("#66756D"))
+        };
+        var header = new StackPanel();
+        header.Children.Add(title);
+        header.Children.Add(hint);
+
+        var scroll = new ScrollViewer
+        {
+            Content = _blocks,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
+        };
+
+        var run = MakeButton("执行当前动作");
+        run.Click += async (_, _) => await ExecuteSelectedAsync();
+        var pickAbsolute = MakeButton("拾取坐标");
+        pickAbsolute.Click += (_, _) => PickPoint(false);
+        ToolTip.SetTip(pickAbsolute, "绝对坐标：记录屏幕上的固定像素位置，窗口移动后位置不变。");
+        var pickWindow = MakeButton("拾取窗口位置");
+        pickWindow.Click += (_, _) => PickPoint(true);
+        ToolTip.SetTip(pickWindow, "窗口相对坐标：记录相对目标窗口左上角的偏移，窗口移动后仍能定位。");
+        var save = MakeButton("保存到服务器");
+        save.Click += async (_, _) => await SaveAsync();
+        var refresh = MakeButton("刷新");
+        refresh.Click += async (_, _) => await RefreshAsync();
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Margin = new Thickness(0, 12, 0, 0)
+        };
+        actions.Children.Add(run);
+        actions.Children.Add(pickAbsolute);
+        actions.Children.Add(pickWindow);
+        actions.Children.Add(save);
+        actions.Children.Add(refresh);
+
+        var batchLabel = new TextBlock
+        {
+            Text = "一键修改延时",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Color.Parse("#66756D")),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var batchDelayBox = new TextBox
+        {
+            Width = 64,
+            Height = 32,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        batchDelayBox.Text = _project.Steps.Count > 0
+            ? (DelayMs(_project.Steps[0]) / 1000.0).ToString("0.#", CultureInfo.InvariantCulture)
+            : "1";
+        var batchUnit = new TextBlock
+        {
+            Text = "秒",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Color.Parse("#66756D")),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var batchApply = MakeButton("应用到全部");
+        batchApply.Click += (_, _) => ApplyDelayToAll(batchDelayBox);
+        var batchRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Margin = new Thickness(0, 10, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        batchRow.Children.Add(batchLabel);
+        batchRow.Children.Add(batchDelayBox);
+        batchRow.Children.Add(batchUnit);
+        batchRow.Children.Add(batchApply);
+
+        _status.Text = string.Empty;
+        _status.FontSize = 12;
+        _status.Margin = new Thickness(0, 8, 0, 0);
+        _status.TextWrapping = TextWrapping.Wrap;
+        _status.Foreground = new SolidColorBrush(Color.Parse("#66756D"));
+
+        Closed += (_, _) =>
+        {
+            var picker = _virtualPicker;
+            _virtualPicker = null;
+            picker?.Close();
+        };
+
+        var bottom = new StackPanel();
+        bottom.Children.Add(actions);
+        bottom.Children.Add(batchRow);
+        bottom.Children.Add(_status);
+
+        var root = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,*,Auto"),
+            Margin = new Thickness(16)
+        };
+        root.Children.Add(header);
+        Grid.SetRow(scroll, 1);
+        root.Children.Add(scroll);
+        Grid.SetRow(bottom, 2);
+        root.Children.Add(bottom);
+        Content = root;
+
+        RenderBlocks();
+    }
+
+    private static Button MakeButton(string text) => new()
+    {
+        Content = text,
+        Height = 34,
+        Padding = new Thickness(12, 0)
+    };
+
+    private void RenderBlocks()
+    {
+        _blocks.Children.Clear();
+        if (_project.Steps.Count == 0)
+        {
+            _blocks.Children.Add(new TextBlock
+            {
+                Text = "项目还没有节点。",
+                Foreground = new SolidColorBrush(Color.Parse("#66756D")),
+                Margin = new Thickness(6)
+            });
+            return;
+        }
+
+        for (var i = 0; i < _project.Steps.Count; i++)
+        {
+            var step = _project.Steps[i];
+            step.Name = LocalizeName(step.Name);
+            _blocks.Children.Add(BuildCard(step, i, i == _selected));
+        }
+    }
+
+    /// <summary>构建单张卡片：名称栏配色、内联编辑字段、延时框与右键菜单，与服务器端编辑器保持一致。</summary>
+    private Control BuildCard(StepDoc step, int index, bool selected)
+    {
+        var accent = Color.Parse(ColorOf(step.Type));
+        var accentBrush = new SolidColorBrush(accent);
+        var muted = new SolidColorBrush(Color.Parse("#66756D"));
+
+        var stripe = new Border
+        {
+            Width = 4,
+            Background = accentBrush,
+            CornerRadius = new CornerRadius(2)
+        };
+
+        var pillText = new TextBlock
+        {
+            Text = StepTypeLabel(step),
+            FontSize = 11,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = accentBrush
+        };
+        var pill = new Border
+        {
+            Background = new SolidColorBrush(Blend(accent, Colors.White, 0.13)),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 2),
+            Margin = new Thickness(0, 0, 6, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = pillText
+        };
+
+        var nameBox = new TextBox
+        {
+            Text = step.Name ?? "",
+            Watermark = "节点名称",
+            Width = 132,
+            Height = 26,
+            MinHeight = 0,
+            FontSize = 12,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = accentBrush,
+            Background = new SolidColorBrush(Blend(accent, Colors.White, 0.10)),
+            BorderBrush = new SolidColorBrush(Blend(accent, Colors.White, 0.30)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(6, 0),
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        nameBox.TextChanged += (_, _) => step.Name = nameBox.Text ?? "";
+        nameBox.LostFocus += (_, _) => SetStatus("节点名称已修改，点击“保存到服务器”后生效。");
+
+        var summary = new TextBlock
+        {
+            Text = Summary(step),
+            FontSize = 11.5,
+            Margin = new Thickness(0, 3, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = muted
+        };
+
+        var mainRow = new WrapPanel { Orientation = Orientation.Horizontal };
+        mainRow.Children.Add(pill);
+        mainRow.Children.Add(Cell(nameBox));
+        foreach (var field in BuildFields(step, summary, pillText))
+        {
+            mainRow.Children.Add(field);
+        }
+
+        var content = new StackPanel();
+        content.Children.Add(mainRow);
+        content.Children.Add(summary);
+        content.Children.Add(BuildDelayRow(step, summary));
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        grid.Children.Add(stripe);
+        Grid.SetColumn(content, 1);
+        grid.Children.Add(content);
+
+        var card = new Border
+        {
+            Background = new SolidColorBrush(Blend(accent, Colors.White, selected ? 0.12 : 0.06)),
+            BorderBrush = new SolidColorBrush(selected ? accent : Blend(accent, Color.Parse("#E1E8E4"), 0.35)),
+            BorderThickness = new Thickness(selected ? 2 : 1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(10),
+            Margin = new Thickness(0, 0, 0, 6),
+            Child = grid,
+            ContextMenu = BuildMenu(step, index)
+        };
+        card.PointerPressed += (_, _) =>
+        {
+            if (_selected == index)
+            {
+                return;
+            }
+            _selected = index;
+            RenderBlocks();
+            SetStatus($"已选中 #{index + 1} {StepTypeLabel(step)}，可拾取坐标或用当前鼠标位置校准。");
+        };
+        return card;
+    }
+
+    /// <summary>只执行当前选中的卡片，用于手工验证单个动作。</summary>
+    private async Task ExecuteSelectedAsync()
+    {
+        if (_running)
+        {
+            SetStatus("正在执行，请稍候。");
+            return;
+        }
+        if (_selected < 0 || _selected >= _project.Steps.Count)
+        {
+            SetStatus("请先在列表中点击选择要验证的卡片。");
+            return;
+        }
+
+        var step = _project.Steps[_selected];
+        var single = new ProjectDoc
+        {
+            Id = _project.Id,
+            Name = _project.Name,
+            Steps = new List<StepDoc> { step }
+        };
+
+        _running = true;
+        SetStatus($"执行当前动作 #{_selected + 1} {StepTypeLabel(step)}…");
+        try
+        {
+            await _runOnce(single);
+            SetStatus("当前动作执行完成。");
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("执行已停止。");
+        }
+        catch (Exception ex)
+        {
+            SetStatus("执行失败：" + ex.Message);
+        }
+        finally
+        {
+            _running = false;
+        }
+    }
+
+    /// <summary>一键把所有卡片的延时执行时间统一为指定秒数。</summary>
+    private void ApplyDelayToAll(TextBox box)
+    {
+        if (!double.TryParse((box.Text ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+        {
+            seconds = 1;
+        }
+        var ms = Math.Max(0, (int)Math.Round(seconds * 1000));
+        foreach (var step in _project.Steps)
+        {
+            SetDelayMs(step, ms);
+        }
+        var display = (ms / 1000.0).ToString("0.#", CultureInfo.InvariantCulture);
+        box.Text = display;
+        RenderBlocks();
+        SetStatus($"已将 {_project.Steps.Count} 个卡片的延时统一为 {display} 秒，记得保存。");
+    }
+
+    private void PickPoint(bool windowMode)
+    {
+        if (_selected < 0 || _selected >= _project.Steps.Count)
+        {
+            SetStatus("请先在列表中点击选择一个节点。");
+            return;
+        }
+        var step = _project.Steps[_selected];
+        if (step.Type is not ("click" or "drag" or "mouse_home"))
+        {
+            SetStatus("只有点击、拖动、鼠标归零节点支持坐标校准。");
+            return;
+        }
+
+        var (currentX, currentY) = CurrentPickPoint(step);
+
+        _virtualPicker?.Close();
+        var picker = new VirtualCursorWindow(currentX, currentY);
+        _virtualPicker = picker;
+        picker.Confirmed += (x, y) => Dispatcher.UIThread.Post(() =>
+        {
+            if (_virtualPicker == picker)
+            {
+                _virtualPicker = null;
+            }
+            if (!IsVisible)
+            {
+                return;
+            }
+            RestoreAfterPick();
+            ApplyPoint(step, x, y, windowMode);
+        });
+        picker.Cancelled += () => Dispatcher.UIThread.Post(() =>
+        {
+            if (_virtualPicker == picker)
+            {
+                _virtualPicker = null;
+            }
+            if (!IsVisible)
+            {
+                return;
+            }
+            RestoreAfterPick();
+            SetStatus("已取消修改坐标。");
+        });
+
+        SetStatus("拖动屏幕上的虚拟鼠标调整坐标，Enter 或双击确认，Esc 取消。");
+        WindowState = WindowState.Minimized;
+        picker.Show();
+    }
+
+    private void RestoreAfterPick()
+    {
+        WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    /// <summary>计算节点实际执行位置；窗口相对模式下按窗口偏移换算，保证浮层起点与执行点一致。</summary>
+    private static (int X, int Y) CurrentPickPoint(StepDoc step)
+    {
+        if (step.Type == "mouse_home")
+        {
+            return (GetInt(step.Params, "x", 0), GetInt(step.Params, "y", 0));
+        }
+        var locator = step.Locator;
+        var x = locator?.Absolute?.X ?? 0;
+        var y = locator?.Absolute?.Y ?? 0;
+        if (locator != null
+            && string.Equals(locator.Mode, "window", StringComparison.OrdinalIgnoreCase)
+            && locator.Window is { } window
+            && locator.Offset is { } offset)
+        {
+            var found = new WindowsWindowLocator().Find(
+                new WindowQuery(window.TitleRegex, window.ClassName, window.Process));
+            if (found != null)
+            {
+                return (found.Left + offset.Dx, found.Top + offset.Dy);
+            }
+        }
+        return (x, y);
+    }
+
+    private void ApplyPoint(StepDoc step, int x, int y, bool windowMode)
+    {
+        if (step.Type == "mouse_home")
+        {
+            step.Params ??= new Dictionary<string, JsonElement>();
+            step.Params["x"] = JsonSerializer.SerializeToElement(x);
+            step.Params["y"] = JsonSerializer.SerializeToElement(y);
+            RenderBlocks();
+            SetStatus($"归零坐标已更新为 ({x}, {y})，记得保存。");
+            return;
+        }
+
+        step.Locator ??= new LocatorDoc();
+        step.Locator.Absolute = new AbsoluteDoc { X = x, Y = y };
+        UseExactCoordinate(step);
+        if (!windowMode)
+        {
+            // 切换为绝对坐标时清掉旧的窗口偏移，避免执行时仍按窗口相对坐标定位。
+            step.Locator.Mode = "absolute";
+            step.Locator.Window = null;
+            step.Locator.Offset = null;
+            RenderBlocks();
+            SetStatus($"绝对坐标已更新为 ({x}, {y})，执行时按精确坐标点击，记得保存。");
+            return;
+        }
+
+        var window = WindowsWindowLocator.GetWindowAtPoint(x, y);
+        if (window == null)
+        {
+            step.Locator.Mode = "absolute";
+            step.Locator.Window = null;
+            step.Locator.Offset = null;
+            RenderBlocks();
+            SetStatus("点击位置没有可用窗口，已更新绝对坐标。");
+            return;
+        }
+        step.Locator.Mode = "window";
+        step.Locator.Window = new WindowDoc
+        {
+            TitleRegex = NormalizeTitle(window.Title),
+            ClassName = window.ClassName,
+            Process = window.Process
+        };
+        step.Locator.Offset = new OffsetDoc
+        {
+            Dx = x - window.Left,
+            Dy = y - window.Top
+        };
+        RenderBlocks();
+        SetStatus($"已拾取窗口「{NormalizeTitle(window.Title)}」，相对偏移 ({x - window.Left}, {y - window.Top})，记得保存。");
+    }
+
+    /// <summary>手动校准坐标后关闭找图校正，保证执行落点与拾取位置完全一致。</summary>
+    private static void UseExactCoordinate(StepDoc step)
+    {
+        step.Params ??= new Dictionary<string, JsonElement>();
+        step.Params["findImage"] = JsonSerializer.SerializeToElement(false);
+    }
+
+    private async Task SaveAsync()
+    {
+        try
+        {
+            _project = await _server.UpdateProjectAsync(_project.Id, _project.Name, _project.Steps, CancellationToken.None);
+            RenderBlocks();
+            SetStatus("已保存到服务器。");
+            _log($"流程校准已保存：{_project.Name}");
+        }
+        catch (Exception ex)
+        {
+            SetStatus("保存失败：" + ex.Message);
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            _project = await _server.GetProjectAsync(_project.Id, CancellationToken.None);
+            _selected = -1;
+            RenderBlocks();
+            SetStatus("已刷新服务器版本。");
+        }
+        catch (Exception ex)
+        {
+            SetStatus("刷新失败：" + ex.Message);
+        }
+    }
+
+    private void SetStatus(string text)
+    {
+        _status.Text = text;
+        _log("[流程] " + text);
+    }
+
+    private static string ColorOf(string type) => type switch
+    {
+        "click" => "#2F6FED",
+        "text" => "#7C3AED",
+        "hotkey" => "#C026D3",
+        "wait" => "#D97706",
+        "mouse_home" => "#0D9488",
+        "drag" => "#0891B2",
+        _ => "#64748B"
+    };
+
+    private static readonly Regex LegacyButtonName = new(
+        @"^(点击|双击|拖动)\s*(left|right|middle)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>将旧录制生成的英文按键名称转换为中文，如“点击 left”→“点击左键”。</summary>
+    private static string LocalizeName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return name;
+        }
+        return LegacyButtonName.Replace(name, match =>
+        {
+            var label = match.Groups[2].Value.ToLowerInvariant() switch
+            {
+                "right" => "右键",
+                "middle" => "中键",
+                _ => "左键"
+            };
+            return match.Groups[1].Value + label;
+        });
+    }
+
+    /// <summary>延时执行：加减按钮内嵌在边框右侧、上下排列，与服务器端一致。</summary>
+    private Control BuildDelayRow(StepDoc step, TextBlock summary)
+    {
+        var muted = new SolidColorBrush(Color.Parse("#66756D"));
+        var line = new SolidColorBrush(Color.Parse("#E3E9E5"));
+        var label = InlineLabel("延时执行");
+        label.Margin = new Thickness(0, 0, 5, 0);
+
+        TextBox? valueBox = null;
+        valueBox = MakeCommitBox(FormatSeconds(DelayMs(step)), text =>
+        {
+            var ms = Math.Max(0, ParseSeconds(text));
+            if (ms != DelayMs(step))
+            {
+                SetDelayMs(step, ms);
+                summary.Text = Summary(step);
+                SetStatus("延时执行已修改，点击“保存到服务器”后生效。");
+            }
+            valueBox!.Text = FormatSeconds(DelayMs(step));
+        }, 40);
+        valueBox.BorderThickness = new Thickness(0);
+        valueBox.Background = Brushes.Transparent;
+        valueBox.Padding = new Thickness(2, 0);
+        valueBox.HorizontalContentAlignment = HorizontalAlignment.Center;
+
+        var unit = new TextBlock
+        {
+            Text = "秒",
+            FontSize = 11,
+            Margin = new Thickness(0, 0, 5, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = muted
+        };
+
+        Button StepButton(string glyph, int delta)
+        {
+            var button = new Button
+            {
+                Content = glyph,
+                Width = 22,
+                Height = 14,
+                MinWidth = 0,
+                MinHeight = 0,
+                Padding = new Thickness(0),
+                FontSize = 9,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            button.Click += (_, _) =>
+            {
+                SetDelayMs(step, DelayMs(step) + delta);
+                valueBox!.Text = FormatSeconds(DelayMs(step));
+                summary.Text = Summary(step);
+                SetStatus("延时执行已修改，点击“保存到服务器”后生效。");
+            };
+            return button;
+        }
+
+        var stepper = new StackPanel { Orientation = Orientation.Vertical };
+        stepper.Children.Add(StepButton("＋", 500));
+        stepper.Children.Add(StepButton("−", -500));
+
+        var stepperBox = new Border
+        {
+            BorderThickness = new Thickness(1, 0, 0, 0),
+            BorderBrush = line,
+            Child = stepper
+        };
+
+        var inner = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        inner.Children.Add(valueBox);
+        inner.Children.Add(unit);
+        inner.Children.Add(stepperBox);
+
+        var box = new Border
+        {
+            Height = 28,
+            CornerRadius = new CornerRadius(7),
+            BorderThickness = new Thickness(1),
+            BorderBrush = line,
+            Background = new SolidColorBrush(Color.Parse("#F2F5F3")),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = inner
+        };
+
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 6, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        row.Children.Add(label);
+        row.Children.Add(Cell(box));
+        return row;
+    }
+
+    /// <summary>卡片主行内联编辑字段，与服务器端积木主行保持一致。</summary>
+    private List<Control> BuildFields(StepDoc step, TextBlock summary, TextBlock pillText)
+    {
+        var fields = new List<Control>();
+        var p = step.Params;
+        switch (step.Type)
+        {
+            case "click":
+            {
+                fields.Add(InlineLabel("按键"));
+                fields.Add(Cell(MakeCombo(new[] { "左键", "右键", "中键" }, ButtonIndex(GetString(p, "button", "left")), i =>
+                {
+                    SetParam(step, "button", JsonSerializer.SerializeToElement(ButtonValue(i)));
+                    summary.Text = Summary(step);
+                })));
+                var clicks = GetInt(p, "clicks", 1);
+                var items = clicks > 2 ? new[] { "单击", "双击", $"连击×{clicks}" } : new[] { "单击", "双击" };
+                var selected = clicks > 2 ? 2 : Math.Max(0, clicks - 1);
+                fields.Add(Cell(MakeCombo(items, selected, i =>
+                {
+                    var value = i == 2 ? Math.Max(3, clicks) : i + 1;
+                    SetParam(step, "clicks", JsonSerializer.SerializeToElement(value));
+                    pillText.Text = ClickLabel(step.Params);
+                    summary.Text = Summary(step);
+                }, 84)));
+                break;
+            }
+            case "drag":
+            {
+                fields.Add(InlineLabel("按键"));
+                fields.Add(Cell(MakeCombo(new[] { "左键", "右键", "中键" }, ButtonIndex(GetString(p, "button", "left")), i =>
+                {
+                    SetParam(step, "button", JsonSerializer.SerializeToElement(ButtonValue(i)));
+                    summary.Text = Summary(step);
+                })));
+                fields.Add(InlineLabel("起点"));
+                fields.Add(Cell(MakePointBox(step.Locator?.Absolute?.X ?? 0, step.Locator?.Absolute?.Y ?? 0, (nx, ny) =>
+                {
+                    var absolute = EnsureAbsolute(step);
+                    absolute.X = nx;
+                    absolute.Y = ny;
+                    summary.Text = Summary(step);
+                })));
+                fields.Add(InlineLabel("位移"));
+                fields.Add(Cell(MakePointBox(GetInt(p, "dx", 0), GetInt(p, "dy", 0), (nx, ny) =>
+                {
+                    SetParam(step, "dx", JsonSerializer.SerializeToElement(nx));
+                    SetParam(step, "dy", JsonSerializer.SerializeToElement(ny));
+                    summary.Text = Summary(step);
+                })));
+                fields.Add(InlineLabel("时长"));
+                fields.Add(Cell(MakeNumberBox(GetInt(p, "durationMs", 600), v =>
+                {
+                    SetParam(step, "durationMs", JsonSerializer.SerializeToElement(Math.Max(0, v)));
+                    summary.Text = Summary(step);
+                })));
+                fields.Add(InlineLabel("ms"));
+                break;
+            }
+            case "wait":
+            {
+                fields.Add(InlineLabel("等待"));
+                fields.Add(Cell(MakeNumberBox(GetInt(p, "ms", 500), v =>
+                {
+                    SetParam(step, "ms", JsonSerializer.SerializeToElement(Math.Max(0, v)));
+                    summary.Text = Summary(step);
+                })));
+                fields.Add(InlineLabel("ms"));
+                break;
+            }
+            case "text":
+            {
+                fields.Add(InlineLabel("方式"));
+                fields.Add(Cell(MakeCombo(new[] { "粘贴", "输入" },
+                    GetString(p, "via", "paste") == "type" ? 1 : 0, i =>
+                    {
+                        SetParam(step, "via", JsonSerializer.SerializeToElement(i == 1 ? "type" : "paste"));
+                        summary.Text = Summary(step);
+                    }, 70)));
+                fields.Add(Cell(MakeCommitBox(GetString(p, "content", ""), text =>
+                {
+                    SetParam(step, "content", JsonSerializer.SerializeToElement(text));
+                    summary.Text = Summary(step);
+                }, 200)));
+                break;
+            }
+            case "hotkey":
+            {
+                fields.Add(InlineLabel("按下"));
+                fields.Add(Cell(MakeCommitBox(KeysSummary(p), text =>
+                {
+                    var keys = text
+                        .Split(new[] { ',', '+', '，', '、', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                        .Select(k => k.Trim().ToLowerInvariant())
+                        .Where(k => k.Length > 0)
+                        .ToArray();
+                    if (keys.Length > 0)
+                    {
+                        SetParam(step, "keys", JsonSerializer.SerializeToElement(keys));
+                        summary.Text = Summary(step);
+                    }
+                }, 150)));
+                break;
+            }
+            case "mouse_home":
+            {
+                fields.Add(InlineLabel("归零到"));
+                fields.Add(Cell(MakePointBox(GetInt(p, "x", 0), GetInt(p, "y", 0), (nx, ny) =>
+                {
+                    SetParam(step, "x", JsonSerializer.SerializeToElement(nx));
+                    SetParam(step, "y", JsonSerializer.SerializeToElement(ny));
+                    summary.Text = Summary(step);
+                })));
+                break;
+            }
+        }
+        return fields;
+    }
+
+    private ContextMenu BuildMenu(StepDoc step, int index)
+    {
+        var count = _project.Steps.Count;
+        var menu = new ContextMenu();
+        void Add(string header, Action action, bool enabled = true)
+        {
+            var item = new MenuItem { Header = header, IsEnabled = enabled };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+
+        Add("上移", () => MoveStep(index, index - 1), index > 0);
+        Add("下移", () => MoveStep(index, index + 1), index < count - 1);
+        menu.Items.Add(new Separator());
+        Add("复制", () =>
+        {
+            _clipboard = CloneStep(step);
+            SetStatus("已复制节点。");
+        });
+        Add("粘贴", () => PasteStep(index), _clipboard != null);
+        menu.Items.Add(new Separator());
+        Add("删除", () => DeleteStep(index));
+        menu.Items.Add(new Separator());
+        Add("置顶", () => MoveStep(index, 0), index > 0);
+        Add("置尾", () => MoveStep(index, count - 1), index < count - 1);
+        return menu;
+    }
+
+    private void MoveStep(int from, int to)
+    {
+        if (to < 0 || to >= _project.Steps.Count || from == to)
+        {
+            return;
+        }
+        var step = _project.Steps[from];
+        _project.Steps.RemoveAt(from);
+        _project.Steps.Insert(to, step);
+        _selected = to;
+        RenderBlocks();
+        SetStatus("节点顺序已调整，点击“保存到服务器”后生效。");
+    }
+
+    private void DeleteStep(int index)
+    {
+        if (index < 0 || index >= _project.Steps.Count)
+        {
+            return;
+        }
+        _project.Steps.RemoveAt(index);
+        if (_selected == index)
+        {
+            _selected = -1;
+        }
+        else if (_selected > index)
+        {
+            _selected--;
+        }
+        RenderBlocks();
+        SetStatus("已删除节点，点击“保存到服务器”后生效。");
+    }
+
+    private void PasteStep(int index)
+    {
+        if (_clipboard == null)
+        {
+            return;
+        }
+        var copy = CloneStep(_clipboard);
+        copy.Id = "n" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var insert = Math.Min(index + 1, _project.Steps.Count);
+        _project.Steps.Insert(insert, copy);
+        _selected = insert;
+        RenderBlocks();
+        SetStatus("已粘贴节点，点击“保存到服务器”后生效。");
+    }
+
+    private static StepDoc CloneStep(StepDoc src) => new()
+    {
+        Id = src.Id,
+        Type = src.Type,
+        Name = src.Name,
+        Enabled = src.Enabled,
+        Locator = src.Locator == null ? null : new LocatorDoc
+        {
+            Mode = src.Locator.Mode,
+            Absolute = src.Locator.Absolute == null
+                ? null
+                : new AbsoluteDoc { X = src.Locator.Absolute.X, Y = src.Locator.Absolute.Y },
+            Window = src.Locator.Window == null
+                ? null
+                : new WindowDoc
+                {
+                    TitleRegex = src.Locator.Window.TitleRegex,
+                    ClassName = src.Locator.Window.ClassName,
+                    Process = src.Locator.Window.Process
+                },
+            Offset = src.Locator.Offset == null
+                ? null
+                : new OffsetDoc { Dx = src.Locator.Offset.Dx, Dy = src.Locator.Offset.Dy }
+        },
+        Params = src.Params == null ? null : new Dictionary<string, JsonElement>(src.Params),
+        Timing = src.Timing == null ? null : new TimingDoc { DelayMs = src.Timing.DelayMs, AfterMs = src.Timing.AfterMs },
+        OnError = src.OnError == null
+            ? null
+            : new OnErrorDoc
+            {
+                Action = src.OnError.Action,
+                Count = src.OnError.Count,
+                IntervalMs = src.OnError.IntervalMs
+            }
+    };
+
+    private static ComboBox MakeCombo(IReadOnlyList<string> items, int selected, Action<int> changed, double width = 76)
+    {
+        var combo = new ComboBox
+        {
+            ItemsSource = items,
+            Width = width,
+            Height = 26,
+            MinHeight = 0,
+            FontSize = 12,
+            Padding = new Thickness(8, 0),
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        combo.SelectedIndex = Math.Clamp(selected, 0, items.Count - 1);
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedIndex >= 0)
+            {
+                changed(combo.SelectedIndex);
+            }
+        };
+        return combo;
+    }
+
+    private static TextBox MakeCommitBox(string text, Action<string> commit, double width)
+    {
+        var box = new TextBox
+        {
+            Text = text,
+            Width = width,
+            Height = 26,
+            MinHeight = 0,
+            FontSize = 12,
+            Padding = new Thickness(5, 0),
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        void Apply() => commit(box.Text ?? "");
+        box.LostFocus += (_, _) => Apply();
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                Apply();
+                e.Handled = true;
+            }
+        };
+        return box;
+    }
+
+    private static TextBox MakeNumberBox(int value, Action<int> commit, double width = 54)
+    {
+        TextBox? box = null;
+        box = MakeCommitBox(value.ToString(CultureInfo.InvariantCulture), text =>
+        {
+            if (int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+            {
+                if (parsed != value)
+                {
+                    commit(parsed);
+                }
+                box!.Text = parsed.ToString(CultureInfo.InvariantCulture);
+            }
+            else
+            {
+                box!.Text = value.ToString(CultureInfo.InvariantCulture);
+            }
+        }, width);
+        return box;
+    }
+
+    /// <summary>坐标输入框：横轴与纵轴合并为一个输入框，用中文逗号分隔。</summary>
+    private static TextBox MakePointBox(int x, int y, Action<int, int> commit, double width = 118)
+    {
+        TextBox? box = null;
+        box = MakeCommitBox($"{x}，{y}", text =>
+        {
+            var parts = text.Split(new[] { ',', '，', ';', '；', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2
+                && int.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var nx)
+                && int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ny))
+            {
+                if (nx != x || ny != y)
+                {
+                    commit(nx, ny);
+                }
+                box!.Text = $"{nx}，{ny}";
+            }
+            else
+            {
+                box!.Text = $"{x}，{y}";
+            }
+        }, width);
+        return box;
+    }
+
+    /// <summary>包装内联控件：保留间距，并阻止点击控件时触发卡片选中重绘。</summary>
+    private static T Cell<T>(T control) where T : Control
+    {
+        control.Margin = new Thickness(0, 0, 6, 4);
+        control.VerticalAlignment = VerticalAlignment.Center;
+        control.PointerPressed += (_, e) => e.Handled = true;
+        return control;
+    }
+
+    private static TextBlock InlineLabel(string text) => new()
+    {
+        Text = text,
+        FontSize = 11,
+        Margin = new Thickness(0, 0, 5, 4),
+        VerticalAlignment = VerticalAlignment.Center,
+        Foreground = new SolidColorBrush(Color.Parse("#66756D"))
+    };
+
+    private static void SetParam(StepDoc step, string key, JsonElement value)
+    {
+        step.Params ??= new Dictionary<string, JsonElement>();
+        step.Params[key] = value;
+    }
+
+    private static AbsoluteDoc EnsureAbsolute(StepDoc step)
+    {
+        step.Locator ??= new LocatorDoc();
+        step.Locator.Absolute ??= new AbsoluteDoc();
+        return step.Locator.Absolute;
+    }
+
+    private static int ButtonIndex(string button) => button switch
+    {
+        "right" => 1,
+        "middle" => 2,
+        _ => 0
+    };
+
+    private static string ButtonValue(int index) => index switch
+    {
+        1 => "right",
+        2 => "middle",
+        _ => "left"
+    };
+
+    private static Color Blend(Color color, Color background, double ratio) => Color.FromRgb(
+        (byte)Math.Round(color.R * ratio + background.R * (1 - ratio)),
+        (byte)Math.Round(color.G * ratio + background.G * (1 - ratio)),
+        (byte)Math.Round(color.B * ratio + background.B * (1 - ratio)));
+
+    private static int DelayMs(StepDoc step) => Math.Max(0, step.Timing?.DelayMs ?? 0);
+
+    private static void SetDelayMs(StepDoc step, int ms)
+    {
+        step.Timing ??= new TimingDoc();
+        step.Timing.DelayMs = Math.Max(0, ms);
+    }
+
+    private static int ParseSeconds(string? text)
+    {
+        var value = (text ?? "").Trim();
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+            || double.TryParse(value, out seconds))
+        {
+            return (int)Math.Round(seconds * 1000);
+        }
+        return 0;
+    }
+
+    private static string FormatSeconds(int ms)
+    {
+        var seconds = Math.Max(0, ms) / 1000.0;
+        return seconds.ToString("0.##", CultureInfo.InvariantCulture);
+    }
+
+    private static string TypeLabel(string type) => type switch
+    {
+        "click" => "点击",
+        "text" => "文本",
+        "hotkey" => "快捷键",
+        "wait" => "等待",
+        "mouse_home" => "归零",
+        "drag" => "拖动",
+        _ => type
+    };
+
+    private static string ClickLabel(Dictionary<string, JsonElement>? p)
+    {
+        var clicks = GetInt(p, "clicks", 1);
+        return clicks >= 3 ? $"连击×{clicks}" : clicks == 2 ? "双击" : "单击";
+    }
+
+    private static string StepTypeLabel(StepDoc step) =>
+        step.Type == "click" ? ClickLabel(step.Params) : TypeLabel(step.Type);
+
+    private static string Summary(StepDoc step)
+    {
+        var p = step.Params;
+        switch (step.Type)
+        {
+            case "click":
+            {
+                var x = step.Locator?.Absolute?.X ?? 0;
+                var y = step.Locator?.Absolute?.Y ?? 0;
+                var mode = step.Locator?.Mode == "window" ? " · 窗口相对" : "";
+                return $"{ButtonLabel(GetString(p, "button", "left"))} · ({x}, {y}){mode}";
+            }
+            case "drag":
+            {
+                var x = step.Locator?.Absolute?.X ?? 0;
+                var y = step.Locator?.Absolute?.Y ?? 0;
+                return $"拖动 {ButtonLabel(GetString(p, "button", "left"))} · 起点 ({x}, {y}) · 位移 ({GetInt(p, "dx", 0)}, {GetInt(p, "dy", 0)}) · {GetInt(p, "durationMs", 600)}ms";
+            }
+            case "text":
+                return "文本：" + Truncate(GetString(p, "content", ""), 30);
+            case "hotkey":
+                return "快捷键 " + KeysSummary(p);
+            case "wait":
+                return $"等待 {GetInt(p, "ms", 500)} ms";
+            case "mouse_home":
+                return $"鼠标归零 ({GetInt(p, "x", 0)}, {GetInt(p, "y", 0)})";
+            default:
+                return step.Type;
+        }
+    }
+
+    private static int GetInt(Dictionary<string, JsonElement>? p, string key, int fallback)
+    {
+        if (p != null && p.TryGetValue(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n))
+        {
+            return n;
+        }
+        return fallback;
+    }
+
+    private static string GetString(Dictionary<string, JsonElement>? p, string key, string fallback)
+    {
+        if (p != null && p.TryGetValue(key, out var v) && v.ValueKind == JsonValueKind.String)
+        {
+            return v.GetString() ?? fallback;
+        }
+        return fallback;
+    }
+
+    private static string KeysSummary(Dictionary<string, JsonElement>? p)
+    {
+        if (p == null || !p.TryGetValue("keys", out var v))
+        {
+            return "";
+        }
+        if (v.ValueKind == JsonValueKind.Array)
+        {
+            return string.Join(" + ", v.EnumerateArray().Select(x => x.GetString()));
+        }
+        return v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+    }
+
+    private static string ButtonLabel(string button) => button switch
+    {
+        "right" => "右键",
+        "middle" => "中键",
+        _ => "左键"
+    };
+
+    private static string Truncate(string value, int max) =>
+        value.Length <= max ? value : value[..max] + "…";
+
+    private static string NormalizeTitle(string title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return title;
+        }
+        var index = title.LastIndexOf(" - ", StringComparison.Ordinal);
+        return index > 0 && index + 3 < title.Length ? title[(index + 3)..].Trim() : title.Trim();
+    }
+}

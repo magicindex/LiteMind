@@ -1,0 +1,28 @@
+#!/bin/bash
+set -u
+
+mkdir -p "${TRIM_PKGVAR}/assets"
+chmod +x "${TRIM_APPDEST}/litemind-server" 2>/dev/null || true
+
+# 将安装向导填写的管理员初始密码落盘，供服务首次启动时种子管理员账号。
+# 仅当向导填写了密码且 admin.password 尚不存在时写入：
+#   - 全新安装：写入向导密码；
+#   - 升级 / 重新安装：保留已有密码，不覆盖；
+#   - 向导留空：跳过，服务首次启动后走网页 /setup 引导设置。
+CONF_DIR="${TRIM_PKGETC:-${TRIM_PKGVAR}}"
+PASS_FILE="${CONF_DIR}/admin.password"
+USER_FILE="${CONF_DIR}/admin.username"
+
+if [ -n "${wizard_admin_password:-}" ] && [ ! -f "${PASS_FILE}" ]; then
+    mkdir -p "${CONF_DIR}"
+    printf '%s\n' "${wizard_admin_password}" > "${PASS_FILE}"
+    chmod 600 "${PASS_FILE}"
+    if [ -n "${wizard_admin_username:-}" ]; then
+        printf '%s\n' "${wizard_admin_username}" > "${USER_FILE}"
+        chmod 600 "${USER_FILE}"
+    fi
+    chown litemind:litemind "${PASS_FILE}" 2>/dev/null || true
+    chown litemind:litemind "${USER_FILE}" 2>/dev/null || true
+fi
+
+exit 0

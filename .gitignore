@@ -1,0 +1,29 @@
+# ===== 构建产物 / 发布包（可再生，不入库）=====
+**/bin/
+**/obj/
+**/publish/
+dist/
+
+# 服务端编译产物（Windows / Linux 二进制）
+/server/server.exe
+/packaging/litemind/app/litemind-server
+
+# ===== 本地备份与开发产物（不入库）=====
+.cleanup-backup/
+.screenshots/
+.trae/
+
+# ===== 运行时数据（不入库）=====
+/server/data/
+/data/
+
+# ===== IDE / 编辑器 =====
+.vs/
+.idea/
+*.user
+*.suo
+
+# ===== 系统垃圾 =====
+Thumbs.db
+desktop.ini
+.DS_Store

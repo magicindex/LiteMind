@@ -1,0 +1,68 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="LiteMind.Client.App.App"
+             RequestedThemeVariant="Default">
+             <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
+
+    <Application.Styles>
+        <FluentTheme />
+
+        <!-- 全局按钮样式：圆角 + 悬停/按下反馈。弹窗按钮统一加这些 class，
+             不再在 C# 里内联设置 Background/Foreground，否则内联值会覆盖悬停态。 -->
+        <Style Selector="Button.btn">
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="20,0" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+
+        <!-- 主操作按钮：品牌绿 -->
+        <Style Selector="Button.btn-primary">
+            <Setter Property="Background" Value="#0B8F52" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderBrush" Value="#0B8F52" />
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="#0A7A46" />
+                <Setter Property="BorderBrush" Value="#0A7A46" />
+            </Style>
+            <Style Selector="^:pressed">
+                <Setter Property="Background" Value="#08663A" />
+                <Setter Property="BorderBrush" Value="#08663A" />
+            </Style>
+        </Style>
+
+        <!-- 次要/中性按钮：白底描边 -->
+        <Style Selector="Button.btn-ghost">
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="Foreground" Value="#14201A" />
+            <Setter Property="BorderBrush" Value="#D6DFD9" />
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="#EEF3F0" />
+                <Setter Property="BorderBrush" Value="#C2CFC6" />
+            </Style>
+            <Style Selector="^:pressed">
+                <Setter Property="Background" Value="#E2EAE5" />
+            </Style>
+        </Style>
+
+        <!-- 危险/确认删除按钮：橙色 -->
+        <Style Selector="Button.btn-danger">
+            <Setter Property="Background" Value="#C2410C" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderBrush" Value="#C2410C" />
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="#A23608" />
+                <Setter Property="BorderBrush" Value="#A23608" />
+            </Style>
+            <Style Selector="^:pressed">
+                <Setter Property="Background" Value="#822C06" />
+                <Setter Property="BorderBrush" Value="#822C06" />
+            </Style>
+        </Style>
+    </Application.Styles>
+</Application>

@@ -1,0 +1,1184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>编辑项目 · 弱机智能 LiteMind</title>
+<link rel="icon" type="image/png" href="icon.png?v=2">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f5f7f6;
+  --surface: #ffffff;
+  --surface-muted: #f2f5f3;
+  --text: #111c16;
+  --muted: #66756d;
+  --border: #e3e9e5;
+  --brand: #0b8f52;
+  --brand-strong: #087544;
+  --brand-soft: #e8f7ef;
+  --danger: #c0392b;
+  --shadow: 0 1px 2px rgba(16, 24, 20, .04);
+  --c-click: #2f6fed;
+  --c-text: #7c3aed;
+  --c-hotkey: #c026d3;
+  --c-wait: #d97706;
+  --c-home: #0d9488;
+  --c-drag: #0891b2;
+  --c-other: #64748b;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1210;
+  --surface: #141b17;
+  --surface-muted: #101713;
+  --text: #e8f0eb;
+  --muted: #9aa8a1;
+  --border: #243029;
+  --brand: #32f08c;
+  --brand-strong: #26c974;
+  --brand-soft: #123125;
+  --danger: #ff7b72;
+  --shadow: none;
+  --c-click: #7aa7ff;
+  --c-text: #b39bff;
+  --c-hotkey: #ef8bff;
+  --c-wait: #f0b64b;
+  --c-other: #94a3b8;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0d1210;
+    --surface: #141b17;
+    --surface-muted: #101713;
+    --text: #e8f0eb;
+    --muted: #9aa8a1;
+    --border: #243029;
+    --brand: #32f08c;
+    --brand-strong: #26c974;
+    --brand-soft: #123125;
+    --danger: #ff7b72;
+    --shadow: none;
+    --c-click: #7aa7ff;
+    --c-text: #b39bff;
+    --c-hotkey: #ef8bff;
+    --c-wait: #f0b64b;
+    --c-home: #5eead4;
+    --c-drag: #67e8f9;
+    --c-other: #94a3b8;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.6 "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(10px);
+}
+.header-inner {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: 12px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  object-fit: cover;
+  background: var(--surface-muted);
+  font-size: 12px;
+  flex: none;
+}
+.brand strong { display: block; font-size: 15px; line-height: 1.25; }
+.brand span { display: block; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.btn {
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--brand);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;  gap: 6px;
+}
+.btn:hover { background: var(--brand-strong); }
+.btn.ghost { background: var(--surface); border-color: var(--border); color: var(--text); font-weight: 500; }
+.btn.ghost:hover { background: var(--surface-muted); }
+.btn.small { padding: 6px 11px; font-size: 12px; }
+.ico { width: 14px; height: 14px; flex: none; transition: transform .18s ease; }
+.btn:hover .ico { transform: scale(1.18); }
+main { width: min(1180px, 100%); margin: 0 auto; padding: 20px 22px 40px; display: grid; gap: 14px; }
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.meta { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; padding: 14px 16px; }
+.field { display: grid; gap: 6px; color: var(--muted); font-size: 12px; flex: 1; }
+input, select, textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent); }
+.meta-actions { display: flex; align-items: center; gap: 10px; padding-bottom: 2px; }
+.scratch { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 14px; align-items: start; }
+.palette {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  position: sticky;
+  top: 74px;
+}
+.palette-title { color: var(--muted); font-size: 12px; margin-bottom: 2px; }
+.palette-block {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease;
+}
+.palette-block:hover { background: var(--surface-muted); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.palette-block .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+.palette .hint { margin-top: 4px; }
+.p-click { --accent: var(--c-click); }
+.p-text { --accent: var(--c-text); }
+.p-hotkey { --accent: var(--c-hotkey); }
+.p-wait { --accent: var(--c-wait); }
+.p-home { --accent: var(--c-home); }
+.p-drag { --accent: var(--c-drag); }
+.script-panel {
+  min-height: 300px;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.script-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; color: var(--muted); font-size: 12px; }
+.script-tools { display: flex; align-items: center; gap: 8px; }
+.batch-delay { display: inline-flex; align-items: center; gap: 6px; }
+.batch-delay input { width: 86px; padding: 5px 8px; font-size: 12px; }
+.blocks { display: flex; flex-direction: column; gap: 8px; min-height: 120px; }
+.blocks-empty {
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--surface-muted);
+}
+.block { background: color-mix(in srgb, var(--accent) 7%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border)); border-left: 4px solid var(--accent); border-radius: 10px; box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 12%, transparent); }
+.block.dragging { opacity: .4; }
+.block.drop-before { box-shadow: 0 -2px 0 0 var(--accent); }
+.block.drop-after { box-shadow: 0 2px 0 0 var(--accent); }
+.block-main { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 9px 10px 9px 12px; }
+.t-click { --accent: var(--c-click); }
+.t-text { --accent: var(--c-text); }
+.t-hotkey { --accent: var(--c-hotkey); }
+.t-wait { --accent: var(--c-wait); }
+.t-home { --accent: var(--c-home); }
+.t-drag { --accent: var(--c-drag); }
+.t-other { --accent: var(--c-other); }
+.block.disabled .block-main { opacity: .5; }
+.grip { cursor: grab; color: var(--muted); font-size: 14px; user-select: none; padding: 0 2px; }
+.grip:active { cursor: grabbing; }
+.type-pill {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.blk-label { color: var(--muted); font-size: 12px; }
+.blk-badge { font-size: 10px; line-height: 1; padding: 3px 6px; border-radius: 999px; background: rgba(255, 255, 255, .22); color: #fff; border: 1px solid rgba(255, 255, 255, .45); }
+.blk-field {
+  width: auto;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-muted);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  box-shadow: none;
+}
+.blk-field:focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent); }
+.blk-num { width: 60px; text-align: center; }
+.blk-name {
+  width: 104px;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+.blk-name::placeholder { color: var(--muted); font-weight: 500; }
+.blk-keycap {
+  min-width: 140px;
+  text-align: left;
+  cursor: pointer;
+  font-weight: 600;
+}
+.blk-keycap.capturing {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .55);
+}
+.blk-wide { flex: 1; min-width: 170px; }
+.blk-point { width: 118px; text-align: center; }
+.delay-box {
+  display: inline-flex;
+  align-items: stretch;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.delay-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent); }
+.delay-box input {
+  width: 44px;
+  padding: 0 2px 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: center;
+  outline: none;
+  box-shadow: none;
+}
+.delay-box input:focus { border: 0; box-shadow: none; }
+.delay-unit { align-self: center; padding-right: 6px; color: var(--muted); font-size: 12px; }
+.delay-steps { display: flex; flex-direction: column; border-left: 1px solid var(--border); }
+.delay-steps button {
+  flex: 1;
+  width: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+.delay-steps button + button { border-top: 1px solid var(--border); }
+.delay-steps button:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
+.blk-textarea { min-height: 28px; height: 28px; resize: vertical; line-height: 1.35; border-radius: 8px; font-family: inherit; }
+.blk-btn {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.blk-btn:hover { background: var(--surface-muted); border-color: var(--border); color: var(--text); }
+.block-main .spacer { flex: 1; }
+.block-detail { border-top: 1px solid var(--border); background: var(--surface-muted); padding: 12px; }
+.block-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px 12px; }
+.block-body label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
+.block-body .wide { grid-column: 1 / -1; }
+.block-body input, .block-body select, .block-body textarea { padding: 8px 10px; background: var(--surface); }
+.block-body textarea { min-height: 66px; font-family: inherit; }
+.block-json { margin: 0; padding: 10px 0; font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px; white-space: pre-wrap; color: var(--muted); }
+.hint { color: var(--muted); font-size: 12px; }
+@media (max-width: 760px) {
+  .scratch { grid-template-columns: 1fr; }
+  .palette { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .palette-title, .palette .hint { grid-column: 1 / -1; }
+  .meta { flex-direction: column; align-items: stretch; }
+  .header-inner { padding: 10px 14px; }
+  main { padding: 14px; }
+  .brand span { display: none; }
+}
+.ctx-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 132px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 10px 26px rgba(16, 24, 20, .18);
+  display: grid;
+  gap: 1px;
+}
+.ctx-menu[hidden] { display: none; }
+.ctx-item {
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.ctx-item:hover:not(:disabled) { background: var(--surface-muted); }
+.ctx-item:disabled { opacity: .38; cursor: default; }
+.ctx-item.danger { color: var(--danger); }
+.ctx-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+.send-modal { position: fixed; inset: 0; background: rgba(11, 27, 20, .38); display: grid; place-items: center; padding: 20px; z-index: 60; }
+.send-modal[hidden] { display: none; }
+.send-card { width: min(420px, 100%); background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+.send-card h3 { margin: 0 0 6px; font-size: 15px; }
+.send-clients { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow: auto; margin: 10px 0; }
+.send-client { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; font-size: 13px; }
+.send-client em { margin-left: auto; font-style: normal; font-size: 11px; color: var(--muted); }
+.send-client.disabled { opacity: .5; }
+.send-loops { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 8px 0; }
+.send-loops input { width: 80px; height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+.send-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="header-inner">
+    <div class="brand">
+      <img id="brandLogo" class="logo" src="icon.png?v=2" alt="弱机智能" />
+    <div><strong>编辑项目</strong><span id="projectLabel">弱机智能 LiteMind</span></div>
+  </div>
+  <div class="actions">
+    <a id="backLink" class="btn ghost small" href="../">← 返回控制台</a>
+    <button id="sendProject" class="btn ghost small">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4 18-7z"/></svg>
+      发送到
+    </button>
+    <button id="saveProject" class="btn small">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4"/><path d="M8 20v-6h8v6"/></svg>
+      保存
+    </button>
+  </div>
+  </div>
+</header>
+
+<main>
+  <section class="panel meta">
+    <label class="field">项目名称<input id="projectName" autocomplete="off" placeholder="项目名称"></label>
+    <div class="meta-actions">
+      <span id="saveState" class="hint"></span>
+    </div>
+  </section>
+
+  <div class="scratch">
+    <aside class="palette">
+      <span class="palette-title">积木箱</span>
+      <button class="palette-block p-click" data-add="click"><span class="dot"></span>鼠标单击</button>
+      <button class="palette-block p-click" data-add="click2"><span class="dot"></span>鼠标双击</button>
+      <button class="palette-block p-text" data-add="text"><span class="dot"></span>输入文本</button>
+      <button class="palette-block p-hotkey" data-add="hotkey"><span class="dot"></span>发送快捷键</button>
+      <button class="palette-block p-wait" data-add="wait"><span class="dot"></span>等待</button>
+      <button class="palette-block p-home" data-add="home"><span class="dot"></span>鼠标归零</button>
+      <button class="palette-block p-drag" data-add="drag"><span class="dot"></span>鼠标拖动</button>
+      <span class="hint">点击积木追加到脚本末尾；拖动脚本中的 ⠿ 调整顺序。</span>
+    </aside>
+    <section class="script-panel">
+      <div class="script-title">
+        <span>脚本</span>
+        <span class="script-tools">
+          <span><span id="blockCount">0 块</span> · 拖动 ⠿ 排序</span>
+          <label class="batch-delay">一键延时 <input id="batchDelay" type="number" min="1000" step="500" value="1000"> ms</label>
+          <button id="applyBatchDelay" class="btn ghost small">应用到全部</button>
+        </span>
+      </div>
+      <div id="blocks" class="blocks"></div>
+    </section>
+  </div>
+</main>
+
+<div id="sendModal" class="send-modal" hidden>
+  <div class="send-card">
+    <h3>发送到客户端</h3>
+    <p id="sendProjectLabel" class="hint"></p>
+    <div id="sendClients" class="send-clients"></div>
+    <label class="send-loops">循环次数 <input id="sendLoops" type="number" min="1" max="999" value="1"></label>
+    <p id="sendHint" class="hint">发送的是服务器上已保存的版本；客户端会弹窗确认后执行。</p>
+    <div class="send-actions">
+      <button id="sendCancel" class="btn ghost small">取消</button>
+      <button id="sendConfirm" class="btn small">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4 18-7z"/></svg>
+        发送
+      </button>
+    </div>
+  </div>
+</div>
+
+<div id="blockMenu" class="ctx-menu" hidden></div>
+
+<script>
+const LM_BASE = location.pathname.replace(/\/editor$/, '').replace(/\/+$/, '');
+// 兼容网关前缀：图标按应用根路径加载。
+const brandLogo = document.getElementById('brandLogo');
+if (brandLogo) {
+  brandLogo.src = LM_BASE + '/icon.png?v=2';
+}
+const iconLink = document.querySelector('link[rel="icon"]');
+if (iconLink) {
+  iconLink.href = LM_BASE + '/icon.png?v=2';
+}
+const state = { projectId: null, steps: [], expanded: new WeakSet(), dragIndex: null, captureIndex: null, clipboard: null, menuIndex: null };
+
+const STEP_TYPES = {
+  click: {
+    make: () => ({
+      type: 'click', name: '单击', enabled: true,
+      params: { button: 'left', clicks: 1 },
+      locator: { mode: 'absolute', absolute: { x: 0, y: 0 }, offset: { dx: 0, dy: 0 }, window: { titleRegex: '', className: '', process: '' } },
+      timing: { delayMs: 1000, afterMs: 0 }
+    })
+  },
+  click2: {
+    make: () => ({
+      type: 'click', name: '双击', enabled: true,
+      params: { button: 'left', clicks: 2 },
+      locator: { mode: 'absolute', absolute: { x: 0, y: 0 }, offset: { dx: 0, dy: 0 }, window: { titleRegex: '', className: '', process: '' } },
+      timing: { delayMs: 1000, afterMs: 0 }
+    })
+  },
+  text: {
+    make: () => ({ type: 'text', name: '文本', enabled: true, params: { via: 'paste', content: '' }, timing: { delayMs: 1000, afterMs: 200 } })
+  },
+  hotkey: {
+    make: () => ({ type: 'hotkey', name: '快捷键', enabled: true, params: { keys: ['ctrl', 'c'] }, timing: { delayMs: 1000, afterMs: 0 } })
+  },
+  wait: {
+    make: () => ({ type: 'wait', name: '等待', enabled: true, params: { ms: 500 }, timing: { delayMs: 1000, afterMs: 0 } })
+  },
+  home: {
+    make: () => ({ type: 'mouse_home', name: '鼠标归零', enabled: true, params: { x: 0, y: 0 }, timing: { delayMs: 1000, afterMs: 150 } })
+  },
+  drag: {
+    make: () => ({
+      type: 'drag', name: '鼠标拖动', enabled: true,
+      params: { button: 'left', dx: 200, dy: 0, durationMs: 600, path: '' },
+      locator: { mode: 'absolute', absolute: { x: 0, y: 0 }, offset: { dx: 0, dy: 0 }, window: { titleRegex: '', className: '', process: '' } },
+      timing: { delayMs: 1000, afterMs: 150 }
+    })
+  }
+};
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(LM_BASE + path, {
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options
+  });
+  if (res.status === 401) {
+    location.href = LM_BASE + '/login';
+    throw new Error('unauthorized');
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || res.statusText);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+function getPath(obj, path) {
+  return path.split('.').reduce((acc, key) => (acc == null ? undefined : acc[key]), obj);
+}
+
+function setPath(obj, path, value) {
+  const keys = path.split('.');
+  let target = obj;
+  for (let i = 0; i < keys.length - 1; i++) {
+    if (target[keys[i]] == null || typeof target[keys[i]] !== 'object') target[keys[i]] = {};
+    target = target[keys[i]];
+  }
+  target[keys[keys.length - 1]] = value;
+}
+
+function toInt(value, fallback) {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function localizeName(name) {
+  if (!name) return name || '';
+  return String(name).replace(/^(点击|双击|拖动)\s*(left|right|middle)/i, (match, verb, button) => {
+    const label = { left: '左键', right: '右键', middle: '中键' }[button.toLowerCase()] || button;
+    return verb + label;
+  });
+}
+
+function normalizeSteps(steps) {
+  return (Array.isArray(steps) ? steps : []).map((raw) => {
+    const step = JSON.parse(JSON.stringify(raw || {}));
+    step.params = step.params && typeof step.params === 'object' ? step.params : {};
+    step.timing = step.timing && typeof step.timing === 'object' ? step.timing : {};
+    step.timing.delayMs = Math.max(1000, Number(step.timing.delayMs) || 1000);
+    step.name = localizeName(step.name);
+    if (step.enabled === undefined) step.enabled = true;
+    if (step.type === 'click' || step.type === 'drag') {
+      step.locator = step.locator && typeof step.locator === 'object' ? step.locator : {};
+      step.locator.mode = step.locator.mode || 'absolute';
+      step.locator.absolute = step.locator.absolute || { x: 0, y: 0 };
+      step.locator.offset = step.locator.offset || { dx: 0, dy: 0 };
+      step.locator.window = step.locator.window || { titleRegex: '', className: '', process: '' };
+    }
+    return step;
+  });
+}
+
+function textField(idx, label, path, value, options = {}) {
+  const kind = options.kind || 'text';
+  const cls = options.wide ? 'label wide' : 'label';
+  const extra = kind === 'int' ? ' inputmode="numeric"' : '';
+  return `<label class="${cls}">${label}<input data-idx="${idx}" data-path="${path}" data-kind="${kind}" value="${esc(value ?? '')}" placeholder="${esc(options.placeholder || '')}"${extra}></label>`;
+}
+
+function textAreaField(idx, label, path, value) {
+  return `<label class="label wide">${label}<textarea data-idx="${idx}" data-path="${path}" data-kind="text">${esc(value ?? '')}</textarea></label>`;
+}
+
+function selectField(idx, label, path, value, options) {
+  const opts = options.map(([val, text]) => `<option value="${esc(val)}"${String(val) === String(value) ? ' selected' : ''}>${esc(text)}</option>`).join('');
+  return `<label class="label">${label}<select data-idx="${idx}" data-path="${path}" data-kind="select">${opts}</select></label>`;
+}
+
+function blockBody(step, idx) {
+  let html = `<label class="label">是否启用<input type="checkbox" data-idx="${idx}" data-path="enabled" data-kind="bool" style="width:auto"${step.enabled === false ? '' : ' checked'}></label>`;
+  if (step.type === 'click') {
+    const mode = getPath(step, 'locator.mode') || 'absolute';
+    html += selectField(idx, '鼠标按键', 'params.button', getPath(step, 'params.button') || 'left', [['left', '左键'], ['right', '右键'], ['middle', '中键']]);
+    html += selectField(idx, '点击方式', 'params.clicks', getPath(step, 'params.clicks') ?? 1, clickModeOptions(getPath(step, 'params.clicks')));
+    html += textField(idx, '延时执行 (ms，最低 1000)', 'timing.delayMs', getPath(step, 'timing.delayMs') ?? 1000, { kind: 'int' });
+    html += textField(idx, '节点后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' });
+    html += selectField(idx, '定位方式', 'locator.mode', mode, [['absolute', '绝对坐标'], ['window', '窗口相对']]);
+    if (mode === 'window') {
+      html += textField(idx, '窗口标题（包含匹配）', 'locator.window.titleRegex', getPath(step, 'locator.window.titleRegex') || '', { wide: true });
+      html += textField(idx, '窗口类名', 'locator.window.className', getPath(step, 'locator.window.className') || '');
+      html += textField(idx, '进程名', 'locator.window.process', getPath(step, 'locator.window.process') || '');
+      html += textField(idx, '相对 X', 'locator.offset.dx', getPath(step, 'locator.offset.dx') ?? 0, { kind: 'int' });
+      html += textField(idx, '相对 Y', 'locator.offset.dy', getPath(step, 'locator.offset.dy') ?? 0, { kind: 'int' });
+    } else {
+      html += textField(idx, '绝对 X', 'locator.absolute.x', getPath(step, 'locator.absolute.x') ?? 0, { kind: 'int' });
+      html += textField(idx, '绝对 Y', 'locator.absolute.y', getPath(step, 'locator.absolute.y') ?? 0, { kind: 'int' });
+    }
+  } else if (step.type === 'text') {
+    html += selectField(idx, '输入方式', 'params.via', getPath(step, 'params.via') || 'paste', [['paste', '剪贴板粘贴'], ['type', '逐字输入']]);
+    html += textField(idx, '节点后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' });
+    html += textAreaField(idx, '文本内容', 'params.content', getPath(step, 'params.content') || '');
+  } else if (step.type === 'hotkey') {
+    const keys = getPath(step, 'params.keys');
+    html += textField(idx, '按键组合', 'params.keys', Array.isArray(keys) ? keys.join(', ') : '', { kind: 'keys', wide: true, placeholder: '如 ctrl, shift, s' });
+    html += textField(idx, '节点后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' });
+  } else if (step.type === 'drag') {
+    const mode = getPath(step, 'locator.mode') || 'absolute';
+    html += selectField(idx, '鼠标按键', 'params.button', getPath(step, 'params.button') || 'left', [['left', '左键'], ['right', '右键'], ['middle', '中键']]);
+    html += textField(idx, '起点 X', 'locator.absolute.x', getPath(step, 'locator.absolute.x') ?? 0, { kind: 'int' });
+    html += textField(idx, '起点 Y', 'locator.absolute.y', getPath(step, 'locator.absolute.y') ?? 0, { kind: 'int' });
+    html += textField(idx, '水平位移 dx', 'params.dx', getPath(step, 'params.dx') ?? 0, { kind: 'int' });
+    html += textField(idx, '垂直位移 dy', 'params.dy', getPath(step, 'params.dy') ?? 0, { kind: 'int' });
+    html += textField(idx, '拖动时长 (ms)', 'params.durationMs', getPath(step, 'params.durationMs') ?? 600, { kind: 'int' });
+    html += textField(idx, '路径点（可选）', 'params.path', getPath(step, 'params.path') || '', { wide: true, placeholder: '相对起点，如 0,120;120,120' });
+    html += textField(idx, '节点后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' });
+    html += selectField(idx, '定位方式', 'locator.mode', mode, [['absolute', '绝对坐标'], ['window', '窗口相对']]);
+    if (mode === 'window') {
+      html += textField(idx, '窗口标题（包含匹配）', 'locator.window.titleRegex', getPath(step, 'locator.window.titleRegex') || '', { wide: true });
+      html += textField(idx, '窗口类名', 'locator.window.className', getPath(step, 'locator.window.className') || '');
+      html += textField(idx, '进程名', 'locator.window.process', getPath(step, 'locator.window.process') || '');
+      html += textField(idx, '相对 X', 'locator.offset.dx', getPath(step, 'locator.offset.dx') ?? 0, { kind: 'int' });
+      html += textField(idx, '相对 Y', 'locator.offset.dy', getPath(step, 'locator.offset.dy') ?? 0, { kind: 'int' });
+    }
+    if (getPath(step, 'params.template')) {
+      html += `<div class="hint wide">已保存 40×24 按钮参考图，执行时会在 ±48px 范围自动找图校正弹窗偏移。</div>`;
+      html += `<button class="blk-btn" data-act="clearTemplate" data-idx="${idx}">清除参考图</button>`;
+    }
+  } else if (step.type === 'wait') {
+    html += textField(idx, '等待时长 (ms)', 'params.ms', getPath(step, 'params.ms') ?? 500, { kind: 'int' });
+    html += textField(idx, '节点后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' });
+  } else if (step.type === 'mouse_home') {
+    html += textField(idx, '归零 X', 'params.x', getPath(step, 'params.x') ?? 0, { kind: 'int' });
+    html += textField(idx, '归零 Y', 'params.y', getPath(step, 'params.y') ?? 0, { kind: 'int' });
+    html += textField(idx, '节点后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' });
+  } else {
+    html += `<pre class="block-json wide">${esc(JSON.stringify(step, null, 2))}</pre>`;
+  }
+  return html;
+}
+
+function inlineInput(idx, path, value, kind, extra = '', placeholder = '') {
+  return `<input class="blk-field ${extra}" data-idx="${idx}" data-path="${path}" data-kind="${kind}" value="${esc(value ?? '')}" placeholder="${esc(placeholder)}">`;
+}
+
+function inlineSelect(idx, path, value, options) {
+  const opts = options.map(([val, text]) => `<option value="${esc(val)}"${String(val) === String(value) ? ' selected' : ''}>${esc(text)}</option>`).join('');
+  return `<select class="blk-field" data-idx="${idx}" data-path="${path}" data-kind="select">${opts}</select>`;
+}
+
+// 坐标合并为一个输入框，横轴与纵轴之间用中文逗号分隔。
+function formatPoint(x, y) {
+  return `${toInt(x, 0)}，${toInt(y, 0)}`;
+}
+
+function inlinePoint(idx, xPath, yPath, x, y) {
+  return `<input class="blk-field blk-point" data-idx="${idx}" data-kind="xy" data-x-path="${xPath}" data-y-path="${yPath}" value="${esc(formatPoint(x, y))}" title="坐标：横轴，纵轴">`;
+}
+
+function clickTypeLabel(clicks) {
+  const n = Number(clicks);
+  if (n >= 3) return `连击×${n}`;
+  return n === 2 ? '双击' : '单击';
+}
+
+function clickModeOptions(clicks) {
+  const n = Math.max(1, Number(clicks) || 1);
+  const options = [[1, '单击'], [2, '双击']];
+  if (n > 2) options.push([n, `连击×${n}`]);
+  return options;
+}
+
+function formatSeconds(ms) {
+  const seconds = Math.max(1000, Number(ms) || 1000) / 1000;
+  return Number.isInteger(seconds) ? String(seconds) : String(parseFloat(seconds.toFixed(2)));
+}
+
+function delayEditor(idx, ms) {
+  return `<span class="blk-label">延时执行</span>
+    <span class="delay-box">
+      <input data-idx="${idx}" data-path="timing.delayMs" data-kind="delay" value="${formatSeconds(ms)}" title="延时执行（秒），最低 1 秒">
+      <span class="delay-unit">秒</span>
+      <span class="delay-steps">
+        <button type="button" data-act="delayUp" data-idx="${idx}" title="增加 0.5 秒">＋</button>
+        <button type="button" data-act="delayDown" data-idx="${idx}" title="减少 0.5 秒">−</button>
+      </span>
+    </span>`;
+}
+
+function blockMain(step, idx, expanded) {
+  const labels = { click: '单击', text: '文本', hotkey: '快捷键', wait: '等待', mouse_home: '归零', drag: '拖动' };
+  let html = `<span class="grip" draggable="true" data-idx="${idx}" title="拖动排序">⠿</span>`;
+  const typeLabel = step.type === 'click'
+    ? clickTypeLabel(getPath(step, 'params.clicks') ?? 1)
+    : (labels[step.type] || step.type || '节点');
+  html += `<span class="type-pill">${esc(typeLabel)}</span>`;
+  html += `<input class="blk-field blk-name" data-idx="${idx}" data-path="name" data-kind="text" value="${esc(step.name || '')}" placeholder="节点名称" title="节点名称">`;
+  if (step.type === 'click') {
+    html += inlineSelect(idx, 'params.button', getPath(step, 'params.button') || 'left', [['left', '左键'], ['right', '右键'], ['middle', '中键']]);
+    html += inlineSelect(idx, 'params.clicks', getPath(step, 'params.clicks') ?? 1, clickModeOptions(getPath(step, 'params.clicks')));
+    if (getPath(step, 'params.template')) {
+      html += `<span class="blk-badge" title="执行时会在 ±48px 范围自动找图校正偏移">找图</span>`;
+    }
+  } else if (step.type === 'text') {
+    html += inlineSelect(idx, 'params.via', getPath(step, 'params.via') || 'paste', [['paste', '粘贴'], ['type', '输入']]);
+    html += `<textarea class="blk-field blk-textarea blk-wide" data-idx="${idx}" data-path="params.content" data-kind="text" rows="1" placeholder="要粘贴的文本">${esc(getPath(step, 'params.content') || '')}</textarea>`;
+  } else if (step.type === 'hotkey') {
+    const keys = getPath(step, 'params.keys');
+    const label = Array.isArray(keys) && keys.length ? keys.join(' + ') : '点击拾取按键';
+    html += `<span class="blk-label">按下</span><button class="blk-field blk-keycap" data-act="pick" data-idx="${idx}" title="点击后直接按下组合键">${esc(label)}</button>`;
+  } else if (step.type === 'wait') {
+    html += `<span class="blk-label">等待</span>` + inlineInput(idx, 'params.ms', getPath(step, 'params.ms') ?? 500, 'int', 'blk-num') + `<span class="blk-label">ms</span>`;
+  } else if (step.type === 'drag') {
+    html += inlineSelect(idx, 'params.button', getPath(step, 'params.button') || 'left', [['left', '左键'], ['right', '右键'], ['middle', '中键']]);
+    html += `<span class="blk-label">起点</span>` + inlinePoint(idx, 'locator.absolute.x', 'locator.absolute.y', getPath(step, 'locator.absolute.x') ?? 0, getPath(step, 'locator.absolute.y') ?? 0);
+    html += `<span class="blk-label">位移</span>` + inlinePoint(idx, 'params.dx', 'params.dy', getPath(step, 'params.dx') ?? 0, getPath(step, 'params.dy') ?? 0);
+    html += `<span class="blk-label">时长</span>` + inlineInput(idx, 'params.durationMs', getPath(step, 'params.durationMs') ?? 600, 'int', 'blk-num') + `<span class="blk-label">ms</span>`;
+  } else if (step.type === 'mouse_home') {
+    html += `<span class="blk-label">归零到</span>` + inlinePoint(idx, 'params.x', 'params.y', getPath(step, 'params.x') ?? 0, getPath(step, 'params.y') ?? 0);
+  } else {
+    html += `<span class="blk-label">暂不支持可视化编辑</span>`;
+  }
+  html += delayEditor(idx, getPath(step, 'timing.delayMs'));
+  html += `<span class="spacer"></span>
+    <button class="blk-btn" data-act="details" data-idx="${idx}">${expanded ? '收起' : '详情'}</button>
+    <button class="blk-btn" data-act="dup" data-idx="${idx}" title="复制">⧉</button>
+    <button class="blk-btn" data-act="del" data-idx="${idx}" title="删除">✕</button>`;
+  return html;
+}
+
+function blockHtml(step, idx, expanded) {
+  const color = step.type === 'mouse_home' ? 't-home' : step.type === 'drag' ? 't-drag' : (['click', 'text', 'hotkey', 'wait'].includes(step.type) ? `t-${step.type}` : 't-other');
+  const disabled = step.enabled === false ? ' disabled' : '';
+  const detail = expanded ? `<div class="block-detail"><div class="block-body">${blockBody(step, idx)}</div></div>` : '';
+  return `<div class="block ${color}${disabled}" data-block="${idx}">
+    <div class="block-main">${blockMain(step, idx, expanded)}</div>
+    ${detail}
+  </div>`;
+}
+
+function renderBlocks() {
+  const wrap = document.getElementById('blocks');
+  const count = document.getElementById('blockCount');
+  if (count) count.textContent = `${state.steps.length} 块`;
+  if (!state.steps.length) {
+    wrap.innerHTML = '<div class="blocks-empty">还没有积木，从左侧积木箱点击一块开始拼装。</div>';
+    return;
+  }
+  wrap.innerHTML = state.steps.map((step, idx) => blockHtml(step, idx, state.expanded.has(step))).join('');
+}
+
+function onBlockField(event) {
+  const el = event.target;
+  if (!el || el.dataset.idx === undefined) return;
+  if (!el.dataset.path && el.dataset.kind !== 'xy') return;
+  const idx = Number(el.dataset.idx);
+  const step = state.steps[idx];
+  if (!step) return;
+  const kind = el.dataset.kind;
+  if (kind === 'xy') {
+    const nums = String(el.value).split(/[,，;；\s]+/).filter(Boolean).map((v) => parseInt(v, 10));
+    if (nums.length >= 2 && Number.isFinite(nums[0]) && Number.isFinite(nums[1])) {
+      setPath(step, el.dataset.xPath, nums[0]);
+      setPath(step, el.dataset.yPath, nums[1]);
+      el.value = formatPoint(nums[0], nums[1]);
+    } else if (event.type === 'change') {
+      el.value = formatPoint(getPath(step, el.dataset.xPath) ?? 0, getPath(step, el.dataset.yPath) ?? 0);
+    }
+    return;
+  }
+  let value;
+  if (kind === 'bool') value = el.checked;
+  else if (kind === 'int') value = toInt(el.value, 0);
+  else if (kind === 'delay') value = Math.max(1000, Math.round((parseFloat(el.value) || 1) * 1000));
+  else if (kind === 'keys') value = el.value.split(/[,+，、\s]+/).map((item) => item.trim().toLowerCase()).filter(Boolean);
+  else value = el.value;
+  if (el.dataset.path === 'params.clicks') value = Math.max(1, toInt(value, 1));
+  setPath(step, el.dataset.path, value);
+  if (el.dataset.path === 'timing.delayMs') {
+    if (kind === 'delay') el.value = formatSeconds(value);
+    else if (kind === 'int' && value < 1000) {
+      setPath(step, 'timing.delayMs', 1000);
+      el.value = '1000';
+    }
+  }
+  if (el.dataset.path === 'locator.mode') renderBlocks();
+  if (el.dataset.path === 'params.clicks') {
+    const pill = el.closest('.block')?.querySelector('.type-pill');
+    if (pill) pill.textContent = clickTypeLabel(value);
+  }
+}
+
+function onBlockAction(event) {
+  const btn = event.target.closest('[data-act]');
+  if (!btn) return;
+  const idx = Number(btn.dataset.idx);
+  const act = btn.dataset.act;
+  if (!Number.isInteger(idx) || !state.steps[idx]) return;
+  const step = state.steps[idx];
+  if (act === 'pick') {
+    state.captureIndex = idx;
+    renderBlocks();
+    const btn = document.querySelector(`.blk-keycap[data-idx="${idx}"]`);
+    if (btn) {
+      btn.classList.add('capturing');
+      btn.textContent = '请按组合键…（Esc 取消）';
+    }
+    return;
+  }
+  if (act === 'clearTemplate') {
+    if (step.params) {
+      delete step.params.template;
+      delete step.params.templateW;
+      delete step.params.templateH;
+    }
+    renderBlocks();
+    return;
+  }
+  if (act === 'delayUp' || act === 'delayDown') {
+    const current = Math.max(1000, Number(getPath(step, 'timing.delayMs')) || 1000);
+    setPath(step, 'timing.delayMs', Math.max(1000, current + (act === 'delayUp' ? 500 : -500)));
+    renderBlocks();
+    return;
+  }
+  if (act === 'details') {
+    if (state.expanded.has(step)) state.expanded.delete(step); else state.expanded.add(step);
+    renderBlocks();
+    return;
+  }
+  if (act === 'dup') {
+    const copy = JSON.parse(JSON.stringify(step));
+    copy.id = 'n' + Date.now().toString(36);
+    state.steps.splice(idx + 1, 0, copy);
+  } else if (act === 'del') {
+    state.steps.splice(idx, 1);
+  }
+  renderBlocks();
+}
+
+const blockMenu = document.getElementById('blockMenu');
+
+function closeBlockMenu() {
+  blockMenu.hidden = true;
+  state.menuIndex = null;
+}
+
+function moveBlock(from, to) {
+  if (to < 0 || to >= state.steps.length || from === to) return;
+  const [item] = state.steps.splice(from, 1);
+  state.steps.splice(to, 0, item);
+  renderBlocks();
+}
+
+function openBlockMenu(x, y, idx) {
+  const last = state.steps.length - 1;
+  const items = [
+    ['up', '上移', idx === 0],
+    ['down', '下移', idx === last],
+    '-',
+    ['copy', '复制', false],
+    ['paste', '粘贴', !state.clipboard],
+    '-',
+    ['del', '删除', false],
+    '-',
+    ['top', '置顶', idx === 0],
+    ['bottom', '置尾', idx === last]
+  ];
+  blockMenu.innerHTML = items.map((item) => {
+    if (item === '-') return '<div class="ctx-sep"></div>';
+    const [act, label, disabled] = item;
+    return `<button type="button" class="ctx-item${act === 'del' ? ' danger' : ''}" data-menu-act="${act}"${disabled ? ' disabled' : ''}>${label}</button>`;
+  }).join('');
+  blockMenu.hidden = false;
+  blockMenu.style.left = x + 'px';
+  blockMenu.style.top = y + 'px';
+  const rect = blockMenu.getBoundingClientRect();
+  blockMenu.style.left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)) + 'px';
+  blockMenu.style.top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8)) + 'px';
+  state.menuIndex = idx;
+}
+
+function applyMenuAction(act) {
+  const idx = state.menuIndex;
+  if (idx == null || !Number.isInteger(idx) || !state.steps[idx]) return;
+  const step = state.steps[idx];
+  const saveState = document.getElementById('saveState');
+  if (act === 'up') {
+    moveBlock(idx, idx - 1);
+  } else if (act === 'down') {
+    moveBlock(idx, idx + 1);
+  } else if (act === 'top') {
+    moveBlock(idx, 0);
+  } else if (act === 'bottom') {
+    moveBlock(idx, state.steps.length - 1);
+  } else if (act === 'copy') {
+    state.clipboard = JSON.parse(JSON.stringify(step));
+    if (saveState) saveState.textContent = '已复制节点';
+  } else if (act === 'paste') {
+    if (!state.clipboard) return;
+    const copy = JSON.parse(JSON.stringify(state.clipboard));
+    copy.id = 'n' + Date.now().toString(36);
+    state.steps.splice(idx + 1, 0, copy);
+    renderBlocks();
+  } else if (act === 'del') {
+    state.steps.splice(idx, 1);
+    renderBlocks();
+  }
+}
+
+blockMenu.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-menu-act]');
+  if (!btn || btn.disabled) return;
+  applyMenuAction(btn.dataset.menuAct);
+  closeBlockMenu();
+});
+
+document.addEventListener('click', (e) => {
+  if (!blockMenu.hidden && !blockMenu.contains(e.target)) closeBlockMenu();
+});
+document.addEventListener('contextmenu', (e) => {
+  if (!blockMenu.hidden && !blockMenu.contains(e.target)) closeBlockMenu();
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeBlockMenu();
+});
+window.addEventListener('scroll', closeBlockMenu, true);
+window.addEventListener('resize', closeBlockMenu);
+
+function normalizeKeyName(e) {
+  const map = {
+    Control: 'ctrl', Shift: 'shift', Alt: 'alt', Meta: 'win',
+    ' ': 'space', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+    Escape: 'esc', Backspace: 'backspace', Delete: 'delete', Insert: 'insert',
+    Tab: 'tab', Enter: 'enter', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown'
+  };
+  if (map[e.key]) return map[e.key];
+  if (/^F\d{1,2}$/i.test(e.key)) return e.key.toLowerCase();
+  if (e.key.length === 1) return e.key.toLowerCase();
+  return '';
+}
+
+document.addEventListener('keydown', (e) => {
+  if (state.captureIndex == null) return;
+  const step = state.steps[state.captureIndex];
+  if (!step) {
+    state.captureIndex = null;
+    return;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === 'Escape') {
+    state.captureIndex = null;
+    renderBlocks();
+    return;
+  }
+  const mods = [];
+  if (e.ctrlKey) mods.push('ctrl');
+  if (e.shiftKey) mods.push('shift');
+  if (e.altKey) mods.push('alt');
+  if (e.metaKey) mods.push('win');
+  const key = normalizeKeyName(e);
+  if (!key) return;
+  if (['ctrl', 'shift', 'alt', 'win'].includes(key)) {
+    const btn = document.querySelector(`.blk-keycap[data-idx="${state.captureIndex}"]`);
+    if (btn) {
+      btn.classList.add('capturing');
+      btn.textContent = mods.length ? mods.join(' + ') + ' + …' : '请按组合键…（Esc 取消）';
+    }
+    return;
+  }
+  const keys = mods.concat(key);
+  setPath(step, 'params.keys', keys);
+  state.captureIndex = null;
+  renderBlocks();
+  const saveState = document.getElementById('saveState');
+  if (saveState) saveState.textContent = '已拾取 ' + keys.join(' + ');
+}, true);
+
+function clearDropMarks() {
+  document.querySelectorAll('.block.drop-before, .block.drop-after').forEach((el) => el.classList.remove('drop-before', 'drop-after'));
+}
+
+document.getElementById('blocks').addEventListener('input', onBlockField);
+document.getElementById('blocks').addEventListener('change', onBlockField);
+document.getElementById('blocks').addEventListener('click', onBlockAction);
+document.getElementById('blocks').addEventListener('contextmenu', (e) => {
+  const block = e.target.closest('.block');
+  if (!block) return;
+  e.preventDefault();
+  openBlockMenu(e.clientX, e.clientY, Number(block.dataset.block));
+});
+
+document.getElementById('blocks').addEventListener('dragstart', (e) => {
+  const grip = e.target.closest('.grip');
+  if (!grip) {
+    e.preventDefault();
+    return;
+  }
+  const block = grip.closest('.block');
+  state.dragIndex = Number(block.dataset.block);
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', String(state.dragIndex));
+  e.dataTransfer.setDragImage(block, 24, 20);
+  block.classList.add('dragging');
+});
+
+document.getElementById('blocks').addEventListener('dragend', () => {
+  clearDropMarks();
+  document.querySelectorAll('.block.dragging').forEach((el) => el.classList.remove('dragging'));
+});
+
+document.getElementById('blocks').addEventListener('dragover', (e) => {
+  if (state.dragIndex == null) return;
+  const block = e.target.closest('.block');
+  if (!block) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  clearDropMarks();
+  const rect = block.getBoundingClientRect();
+  block.classList.add(e.clientY < rect.top + rect.height / 2 ? 'drop-before' : 'drop-after');
+});
+
+document.getElementById('blocks').addEventListener('drop', (e) => {
+  if (state.dragIndex == null) return;
+  const block = e.target.closest('.block');
+  if (!block) return;
+  e.preventDefault();
+  const target = Number(block.dataset.block);
+  if (target === state.dragIndex) {
+    clearDropMarks();
+    return;
+  }
+  const rect = block.getBoundingClientRect();
+  let insert = e.clientY < rect.top + rect.height / 2 ? target : target + 1;
+  const [moved] = state.steps.splice(state.dragIndex, 1);
+  if (state.dragIndex < insert) insert -= 1;
+  state.steps.splice(insert, 0, moved);
+  state.dragIndex = null;
+  clearDropMarks();
+  renderBlocks();
+});
+
+document.querySelectorAll('[data-add]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const meta = STEP_TYPES[btn.dataset.add];
+    if (!meta) return;
+    state.steps.push(meta.make());
+    renderBlocks();
+    const last = document.getElementById('blocks').lastElementChild;
+    if (last) last.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+});
+
+async function saveProject() {
+  if (!state.projectId) return;
+  const name = document.getElementById('projectName').value.trim();
+  if (!name) {
+    alert('请填写项目名称');
+    return;
+  }
+  const p = await api('/api/projects/' + encodeURIComponent(state.projectId), {
+    method: 'PUT',
+    body: JSON.stringify({ name, steps: state.steps })
+  });
+  state.steps = normalizeSteps(p.steps);
+  renderBlocks();
+  document.getElementById('saveState').textContent = '已保存 ' + new Date().toLocaleTimeString();
+}
+
+document.getElementById('saveProject').addEventListener('click', saveProject);
+document.getElementById('applyBatchDelay').addEventListener('click', () => {
+  const input = document.getElementById('batchDelay');
+  const ms = Math.max(1000, Number(input.value) || 1000);
+  input.value = ms;
+  if (!state.steps.length) {
+    alert('当前还没有积木。');
+    return;
+  }
+  for (const step of state.steps) {
+    setPath(step, 'timing.delayMs', ms);
+  }
+  renderBlocks();
+  document.getElementById('saveState').textContent = `已统一延时为 ${ms} ms`;
+});
+
+let currentClients = [];
+
+async function openSendModal() {
+  const modal = document.getElementById('sendModal');
+  const box = document.getElementById('sendClients');
+  document.getElementById('sendProjectLabel').textContent = '项目：' + (document.getElementById('projectName').value.trim() || state.projectId || '');
+  document.getElementById('sendHint').textContent = '发送的是服务器上已保存的版本；客户端会弹窗确认后执行。';
+  document.getElementById('sendLoops').value = '1';
+  box.innerHTML = '<p class="hint">正在加载客户端…</p>';
+  modal.hidden = false;
+  try {
+    const res = await api('/api/clients');
+    currentClients = res.clients || [];
+    box.innerHTML = '';
+    if (!currentClients.length) {
+      box.innerHTML = '<p class="hint">还没有客户端接入。</p>';
+      return;
+    }
+    for (const c of currentClients) {
+      const label = document.createElement('label');
+      label.className = 'send-client' + (c.online ? '' : ' disabled');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = c.id;
+      input.disabled = !c.online;
+      input.checked = false;
+      const name = document.createElement('span');
+      name.textContent = c.name || c.hostname || c.id;
+      const info = document.createElement('em');
+      info.textContent = c.online ? '在线' : '离线';
+      label.append(input, name, info);
+      box.appendChild(label);
+    }
+  } catch (err) {
+    box.innerHTML = '';
+    document.getElementById('sendHint').textContent = '加载客户端失败：' + err.message;
+  }
+}
+
+async function confirmSend() {
+  const hint = document.getElementById('sendHint');
+  const ids = [...document.querySelectorAll('#sendClients input:checked')].map((i) => i.value);
+  if (!ids.length) {
+    hint.textContent = '请至少选择一个在线客户端。';
+    return;
+  }
+  const loops = Math.max(1, Math.min(999, parseInt(document.getElementById('sendLoops').value, 10) || 1));
+  try {
+    const r = await api('/api/projects/' + encodeURIComponent(state.projectId) + '/send', {
+      method: 'POST',
+      body: JSON.stringify({ clientIds: ids, loops })
+    });
+    document.getElementById('sendModal').hidden = true;
+    alert('已发送到 ' + r.sent + ' 个客户端，等待客户端确认执行。');
+  } catch (err) {
+    hint.textContent = '发送失败：' + err.message;
+  }
+}
+
+document.getElementById('sendProject').addEventListener('click', openSendModal);
+document.getElementById('sendCancel').addEventListener('click', () => {
+  document.getElementById('sendModal').hidden = true;
+});
+document.getElementById('sendConfirm').addEventListener('click', confirmSend);
+
+(async function init() {
+  document.getElementById('backLink').href = LM_BASE + '/';
+  const id = new URLSearchParams(location.search).get('id');
+  if (!id) {
+    document.getElementById('projectLabel').textContent = '缺少项目 ID';
+    return;
+  }
+  try {
+    const p = await api('/api/projects/' + encodeURIComponent(id));
+    state.projectId = p.id;
+    state.steps = normalizeSteps(p.steps);
+    document.getElementById('batchDelay').value = state.steps.length
+      ? Math.max(1000, Number(getPath(state.steps[0], 'timing.delayMs')) || 1000)
+      : 1000;
+    document.getElementById('projectName').value = p.name;
+    document.getElementById('projectLabel').textContent = p.name;
+    document.title = p.name + ' · 编辑项目 · 弱机智能 LiteMind';
+    renderBlocks();
+  } catch (err) {
+    document.getElementById('projectLabel').textContent = '加载失败：' + err.message;
+  }
+})();
+</script>
+</body>
+</html>

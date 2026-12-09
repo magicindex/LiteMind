@@ -1,0 +1,1105 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using LiteMind.Client.App.Platform.Windows;
+using LiteMind.Client.Core;
+
+namespace LiteMind.Client.App;
+
+public partial class MainWindow : Window
+{
+    private readonly WindowsInputService _hooks = new();
+    private readonly WindowsInputBackend _input = new();
+    private readonly WindowsWindowLocator _windows = new();
+    private readonly AvaloniaCountdownOverlay _overlay;
+    private readonly WindowsScreenMatcher _matcher = new();
+    private readonly ClientSettings _settings;
+
+    private ServerClient? _server;
+    private List<ProjectDoc> _projects = new();
+    private List<StepDoc> _lastRecording = new();
+    private CancellationTokenSource? _runCts;
+    private System.Threading.Timer? _heartbeatTimer;
+    private System.Threading.Timer? _assignmentTimer;
+    private int _promptOpen;
+    private bool _recording;
+    private string _recordingAction = "";
+    private int _recordingCount;
+    private bool _miniByRecording;
+    private bool _miniByExecution;
+    private int _runTotalLoops;
+    private int _runCurrentLoop;
+    private string _currentStepName = "";
+    private TrayIcon? _tray;
+    private bool _exiting;
+    private bool _mini;
+    private PixelPoint _savedPosition;
+    private double _savedWidth = 1020;
+    private double _savedHeight = 720;
+    private bool _savedTopmost;
+    private PixelPoint? _miniDragOrigin;
+    private Point _miniDragStart;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        TransparencyLevelHint = new[] { WindowTransparencyLevel.Transparent };
+        ProjectsList.AddHandler(PointerPressedEvent, OnProjectsPointerPressed, RoutingStrategies.Tunnel);
+
+        _overlay = new AvaloniaCountdownOverlay();
+        _overlay.CountdownStarted += () => Dispatcher.UIThread.Post(() =>
+        {
+            if (_runCts != null) MiniRing.IsVisible = true;
+        });
+        _overlay.CountdownProgress += p => Dispatcher.UIThread.Post(() =>
+        {
+            if (_runCts != null) MiniRing.Progress = p;
+        });
+        _overlay.CountdownEnded += () => Dispatcher.UIThread.Post(() => MiniRing.Progress = 0);
+        _settings = SettingsStore.Load();
+        UpdateServerDisplay();
+
+        _hooks.ToggleRecordingRequested += () => Dispatcher.UIThread.Post(() => ToggleRecording());
+        _hooks.StopRecordingRequested += () => Dispatcher.UIThread.Post(() =>
+        {
+            if (_recording)
+            {
+                StopRecording();
+            }
+        });
+        _hooks.StopRequested += () => Dispatcher.UIThread.Post(() => StopExecution());
+        _hooks.Log += message => Dispatcher.UIThread.Post(() => AppendLog(message));
+        _hooks.ActionReported += message => Dispatcher.UIThread.Post(() =>
+        {
+            _recordingAction = message;
+            UpdateRecordingMiniText();
+        });
+        _hooks.StepCountChanged += count => Dispatcher.UIThread.Post(() =>
+        {
+            _recordingCount = count;
+            UpdateRecordingMiniText();
+        });
+        _hooks.Start();
+
+        Opened += OnOpened;
+        AutoStartBox.IsChecked = AutoStart.IsEnabled();
+        Closing += OnClosing;
+    }
+
+    private async void OnOpened(object? sender, EventArgs e)
+    {
+        VersionText.Text = $"{AppInfo.Product} · {AppInfo.VersionDisplay} · 开发者 {AppInfo.Author} · 分发协议 {AppInfo.License}";
+        // 先完成首帧渲染，再把托盘和键鼠钩子放到后台优先级初始化，缩短窗口可见耗时。
+        Dispatcher.UIThread.Post(() =>
+        {
+            _hooks.Start();
+            SetupTray();
+        }, DispatcherPriority.Background);
+        await ConnectAsync();
+    }
+
+    private void SetupTray()
+    {
+        var menu = new NativeMenu();
+
+        var showItem = new NativeMenuItem("显示主窗口");
+        showItem.Click += (_, _) => Dispatcher.UIThread.Post(ShowFromTray);
+
+        var recordItem = new NativeMenuItem("开始录制");
+        recordItem.Click += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (!_recording)
+            {
+                StartRecording();
+            }
+        });
+
+        var stopItem = new NativeMenuItem("停止录制");
+        stopItem.Click += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (_recording)
+            {
+                StopRecording();
+            }
+        });
+
+        var exitItem = new NativeMenuItem("退出");
+        exitItem.Click += (_, _) => Dispatcher.UIThread.Post(ExitApp);
+
+        menu.Items.Add(showItem);
+        menu.Items.Add(new NativeMenuItemSeparator());
+        menu.Items.Add(recordItem);
+        menu.Items.Add(stopItem);
+        menu.Items.Add(new NativeMenuItemSeparator());
+        menu.Items.Add(exitItem);
+
+        _tray = new TrayIcon
+        {
+            Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://LiteMind.Client.App/Assets/litemind.png"))),
+            ToolTipText = "弱机智能 LiteMind",
+            Menu = menu,
+            IsVisible = true
+        };
+        _tray.Clicked += (_, _) => Dispatcher.UIThread.Post(ShowFromTray);
+    }
+
+    private void ShowFromTray()
+    {
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    private void ExitApp()
+    {
+        _exiting = true;
+        Close();
+    }
+
+    private async Task ConnectAsync()
+    {
+        try
+        {
+            // 服务器地址与账号改在登录窗口填写；主界面只读显示组合地址。
+            // 无记住的会话令牌（或尚未保存服务器地址）时先弹窗认证，
+            // 弹窗内可修改服务器地址——回调会据此重建 ServerClient。
+            if (string.IsNullOrEmpty(_settings.SessionToken) || string.IsNullOrEmpty(_settings.ServerUrl))
+            {
+                if (!await ShowClientLoginAsync())
+                {
+                    SetStatusText("未认证");
+                    AppendLog("已取消认证，未连接服务器。");
+                    return;
+                }
+            }
+            else
+            {
+                _server?.Dispose();
+                _server = new ServerClient(_settings.ServerUrl, _settings.ClientToken);
+                _server.SetSessionToken(_settings.SessionToken);
+            }
+
+            RegisterResult result;
+            try
+            {
+                result = await RegisterCurrentAsync();
+            }
+            catch (ApiException ex) when (ex.StatusCode == 401)
+            {
+                // 记住的会话已失效：清除后重新认证一次。
+                ClearSessionToken();
+                if (!await ShowClientLoginAsync())
+                {
+                    SetStatusText("未认证");
+                    AppendLog("登录已过期，已取消，未连接服务器。");
+                    return;
+                }
+                result = await RegisterCurrentAsync();
+            }
+
+            _server.SetToken(result.Token);
+            _settings.ClientToken = result.Token;
+            SettingsStore.Save(_settings);
+
+            SetStatusText("已连接 · " + result.Name);
+            AppendLog($"已连接 {_settings.ServerUrl}，终端 ID {result.ClientId}");
+            StartHeartbeat();
+            StartAssignmentPolling();
+            await RefreshProjectsAsync();
+        }
+        catch (Exception ex)
+        {
+            SetStatusText("连接失败");
+            AppendLog("连接失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>刷新主界面只读的服务器地址显示：http://ip:端口@用户名。</summary>
+    private void UpdateServerDisplay()
+    {
+        var url = _settings.ServerUrl ?? "";
+        var user = _settings.Username ?? "";
+        ServerDisplayBox.Text = string.IsNullOrEmpty(user) ? url : $"{url}@{user}";
+    }
+
+    /// <summary>弹出账号认证窗；成功则把会话令牌写入 ServerClient，并按「记住我」决定是否持久化。返回 false 表示用户取消。</summary>
+    private async Task<bool> ShowClientLoginAsync()
+    {
+        var win = new ClientLoginWindow(_settings.ServerUrl, _settings.AuthUsername,
+            async (url, u, p) =>
+            {
+                // 用户可能在认证窗里改了服务器地址：用新地址重建客户端再登录。
+                _server?.Dispose();
+                _server = new ServerClient(url, _settings.ClientToken);
+                _settings.ServerUrl = url;
+                return await _server.LoginAsync(u, p, CancellationToken.None);
+            });
+        var res = await win.ShowDialog<LoginResult?>(this);
+        if (res == null || !res.Ok)
+        {
+            return false;
+        }
+        var remember = win.RememberMe;
+        _settings.ServerUrl = win.ServerUrl;
+        _settings.SessionToken = remember ? _server!.SessionToken : "";
+        _settings.AuthUsername = remember ? res.Username : "";
+        _settings.Username = res.Username;
+        SettingsStore.Save(_settings);
+        UpdateServerDisplay();
+        return true;
+    }
+
+    /// <summary>用当前 ServerClient 会话令牌向服务器注册本终端。</summary>
+    private async Task<RegisterResult> RegisterCurrentAsync()
+    {
+        var screen = Screens.Primary;
+        var bounds = screen?.Bounds ?? new PixelRect(0, 0, 1920, 1080);
+        var scale = screen?.Scaling ?? 1.0;
+        return await _server!.RegisterAsync(new RegisterRequest
+        {
+            Name = string.IsNullOrWhiteSpace(_settings.ClientName) ? Environment.MachineName : _settings.ClientName,
+            Owner = _settings.Username,
+            Hostname = Environment.MachineName,
+            Os = RuntimeInformation.OSDescription,
+            Version = AppInfo.Version,
+            Screen = new ScreenInfo
+            {
+                Width = bounds.Width,
+                Height = bounds.Height,
+                DpiScale = scale
+            }
+        }, CancellationToken.None);
+    }
+
+    /// <summary>清除已记住的会话令牌（内存与落盘），用于 401 过期后强制重新认证。</summary>
+    private void ClearSessionToken()
+    {
+        _settings.SessionToken = "";
+        _server?.SetSessionToken("");
+        SettingsStore.Save(_settings);
+    }
+
+    private void StartHeartbeat()
+    {
+        _heartbeatTimer?.Dispose();
+        _heartbeatTimer = new System.Threading.Timer(async _ =>
+        {
+            if (_server == null)
+            {
+                return;
+            }
+            try
+            {
+                await _server.HeartbeatAsync(CancellationToken.None);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    // 网络恢复：从“连接失败”切回绿色已连接；执行中不覆盖其状态。
+                    if (StatusText.Text == "连接失败" && _runCts == null)
+                    {
+                        SetStatusText("已连接 · 空闲");
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    AppendLog("心跳失败：" + ex.Message);
+                    // 网络不通：执行中保留“执行中”，其余情况置红。
+                    if (_runCts == null)
+                    {
+                        SetStatusText("连接失败");
+                    }
+                });
+            }
+        }, null, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+    }
+
+    private async Task RefreshProjectsAsync()
+    {
+        if (_server == null)
+        {
+            return;
+        }
+        try
+        {
+            _projects = (await _server.GetProjectsAsync(CancellationToken.None))
+                .OrderByDescending(project => project.UpdatedAt)
+                .ToList();
+            ProjectsList.ItemsSource = _projects
+                .Select(project => $"{project.Name}（{project.Steps.Count} 节点）")
+                .ToList();
+            AppendLog($"已加载 {_projects.Count} 个项目");
+        }
+        catch (Exception ex)
+        {
+            AppendLog("刷新项目失败：" + ex.Message);
+        }
+    }
+
+    private void ToggleRecording()
+    {
+        if (_recording)
+        {
+            StopRecording();
+        }
+        else
+        {
+            StartRecording();
+        }
+    }
+
+    private void StartRecording()
+    {
+        if (int.TryParse((ClickDelayBox.Text ?? "").Trim(), out var delayMs))
+        {
+            delayMs = Math.Max(0, delayMs);
+            ClickDelayBox.Text = delayMs.ToString();
+            _hooks.SetClickDelayMs(delayMs);
+        }
+        _hooks.StartRecording(HomeBeforeRecordBox.IsChecked == true);
+        _recording = true;
+        _recordingAction = "";
+        _recordingCount = 0;
+        RecordButtonText.Text = "停止录制 (F9)";
+        _miniByRecording = EnterMiniMode();
+        UpdateMiniTheme();
+        UpdateRecordingMiniText();
+        AppendLog("开始录制。按 F9 或 Esc 停止。");
+    }
+
+    private void StopRecording()
+    {
+        _lastRecording = _hooks.StopRecording();
+        _recording = false;
+        RecordButtonText.Text = "开始录制 (F9)";
+        if (_miniByRecording)
+        {
+            _miniByRecording = false;
+            ExitMiniMode();
+        }
+        UpdateMiniTheme();
+        SetStatusText(StatusText.Text ?? "已连接 · 空闲");
+        Activate();
+        AppendLog($"录制结束，共 {_lastRecording.Count} 个节点。");
+        if (string.IsNullOrWhiteSpace(ProjectNameBox.Text))
+        {
+            ProjectNameBox.Text = "录制 " + DateTime.Now.ToString("MM-dd HH:mm");
+        }
+    }
+
+    /// <summary>录制/执行时统一使用右下角简约胶囊窗体；返回是否由本次调用进入 mini。</summary>
+    private bool EnterMiniMode()
+    {
+        if (_mini)
+        {
+            return false;
+        }
+        OnMiniClick(null, new RoutedEventArgs());
+        return true;
+    }
+
+    private void ExitMiniMode()
+    {
+        if (_mini)
+        {
+            OnExpandClick(null, new RoutedEventArgs());
+        }
+    }
+
+    /// <summary>
+    /// mini 胶囊三态配色：绿色=正常/空闲，红色=录制中，黄色=自动化任务执行中。
+    /// 同时驱动鎏金旋转边界与倒数动环的显隐；非 mini 或非执行态时鎏金停止动画。
+    /// </summary>
+    private void UpdateMiniTheme()
+    {
+        if (_recording)
+        {
+            MiniPill.Background = new SolidColorBrush(Color.Parse("#FFF6FA"));
+            MiniPill.BorderBrush = new SolidColorBrush(Color.Parse("#F7C8DA"));
+            MiniExpandButton.Background = new SolidColorBrush(Color.Parse("#FCE3EE"));
+            MiniExpandGlyph.Stroke = new SolidColorBrush(Color.Parse("#D6337A"));
+            MiniBrandText.Foreground = new SolidColorBrush(Color.Parse("#B4527F"));
+            MiniStatusText.Foreground = new SolidColorBrush(Color.Parse("#9D174D"));
+            MiniDot.Background = new SolidColorBrush(Color.Parse("#EC4899"));
+            MiniDot.IsVisible = true;
+            MiniRing.IsVisible = false;
+            MiniLoopText.IsVisible = false;
+            MiniEscHint.IsVisible = true;
+            MiniEscHint.Foreground = new SolidColorBrush(Color.Parse("#B4527F"));
+            MiniGold.IsActive = false;
+        }
+        else if (_runCts != null)
+        {
+            MiniPill.Background = new SolidColorBrush(Color.Parse("#FFFBEB"));
+            MiniPill.BorderBrush = new SolidColorBrush(Color.Parse("#F3D98A"));
+            MiniExpandButton.Background = new SolidColorBrush(Color.Parse("#FEF3C7"));
+            MiniExpandGlyph.Stroke = new SolidColorBrush(Color.Parse("#B45309"));
+            MiniBrandText.Foreground = new SolidColorBrush(Color.Parse("#B45309"));
+            MiniStatusText.Foreground = new SolidColorBrush(Color.Parse("#78350F"));
+            MiniDot.IsVisible = false;
+            MiniRing.IsVisible = true;
+            MiniLoopText.Foreground = new SolidColorBrush(Color.Parse("#B45309"));
+            MiniEscHint.IsVisible = true;
+            MiniEscHint.Foreground = new SolidColorBrush(Color.Parse("#B45309"));
+            MiniGold.IsActive = _mini;
+        }
+        else
+        {
+            MiniPill.Background = new SolidColorBrush(Color.Parse("#FCFDFC"));
+            MiniPill.BorderBrush = new SolidColorBrush(Color.Parse("#E7EDE9"));
+            MiniExpandButton.Background = new SolidColorBrush(Color.Parse("#E8F7EF"));
+            MiniExpandGlyph.Stroke = new SolidColorBrush(Color.Parse("#087544"));
+            MiniBrandText.Foreground = new SolidColorBrush(Color.Parse("#5E6B64"));
+            MiniStatusText.Foreground = new SolidColorBrush(Color.Parse("#101C16"));
+            MiniDot.IsVisible = true;
+            MiniRing.IsVisible = false;
+            MiniLoopText.IsVisible = false;
+            MiniEscHint.IsVisible = false;
+            MiniGold.IsActive = false;
+        }
+    }
+
+    /// <summary>执行中刷新 mini 右侧循环次数与中央文本（当前步骤 · 循环 i/total）。</summary>
+    private void UpdateExecutionMiniText()
+    {
+        if (!_mini || _runCts == null)
+        {
+            return;
+        }
+        var name = string.IsNullOrWhiteSpace(_currentStepName) ? "执行中" : _currentStepName;
+        if (_runTotalLoops > 1)
+        {
+            MiniStatusText.Text = $"{name} · 循环 {_runCurrentLoop}/{_runTotalLoops}";
+            var remaining = Math.Max(1, _runTotalLoops - _runCurrentLoop + 1);
+            MiniLoopText.Text = $"剩余 {remaining} 次";
+            MiniLoopText.IsVisible = true;
+        }
+        else
+        {
+            MiniStatusText.Text = name;
+            MiniLoopText.IsVisible = false;
+        }
+    }
+
+    private void UpdateRecordingMiniText()
+    {
+        if (!_mini || !_recording)
+        {
+            return;
+        }
+        var text = string.IsNullOrWhiteSpace(_recordingAction) ? "录制中" : "录制中 · " + _recordingAction;
+        if (_recordingCount > 0)
+        {
+            text += $" · {_recordingCount} 节点";
+        }
+        MiniStatusText.Text = text;
+        MiniDot.Background = new SolidColorBrush(Color.Parse("#EC4899"));
+    }
+
+    private void StopExecution()
+    {
+        if (_runCts == null)
+        {
+            AppendLog("当前没有正在执行的任务。");
+            return;
+        }
+        _runCts.Cancel();
+        AppendLog("已请求停止执行。");
+    }
+
+    private void OnConnectClick(object? sender, RoutedEventArgs e) => _ = ConnectAsync();
+
+    private void OnRefreshClick(object? sender, RoutedEventArgs e) => _ = RefreshProjectsAsync();
+
+    private void OnRecordClick(object? sender, RoutedEventArgs e) => ToggleRecording();
+
+    private void OnStopClick(object? sender, RoutedEventArgs e) => StopExecution();
+
+    private void OnStopRecordClick(object? sender, RoutedEventArgs e)
+    {
+        if (_recording)
+        {
+            StopRecording();
+        }
+        else
+        {
+            AppendLog("当前没有正在录制。");
+        }
+    }
+
+    private void OnAutoStartClick(object? sender, RoutedEventArgs e)
+    {
+        var enabled = AutoStartBox.IsChecked == true;
+        AutoStart.SetEnabled(enabled);
+        AppendLog(enabled ? "已开启开机自启（后台启动到托盘）。" : "已关闭开机自启。");
+    }
+
+    /// <summary>缩放到屏幕右下角的 mini 模式。</summary>
+    private void OnMiniClick(object? sender, RoutedEventArgs e)
+    {
+        if (_mini)
+        {
+            return;
+        }
+        _savedPosition = Position;
+        _savedWidth = Width;
+        _savedHeight = Height;
+        _savedTopmost = Topmost;
+        _mini = true;
+
+        FullView.IsVisible = false;
+        MiniView.IsVisible = true;
+        MinWidth = 0;
+        MinHeight = 0;
+        CanResize = false;
+        Topmost = true;
+        SystemDecorations = SystemDecorations.None;
+        Background = Avalonia.Media.Brushes.Transparent;
+        Width = 300;
+        Height = 64;
+
+        var screen = Screens.Primary;
+        if (screen != null)
+        {
+            var area = screen.WorkingArea;
+            var scale = screen.Scaling;
+            Position = new PixelPoint(
+                area.Right - (int)Math.Round(Width * scale) - 24,
+                area.Bottom - (int)Math.Round(Height * scale) - 24);
+        }
+        if (_recording)
+        {
+            UpdateRecordingMiniText();
+        }
+        UpdateMiniTheme();
+        AppendLog("已切换到 mini 模式，点击圆形“展开窗口”恢复完整页面。");
+    }
+
+    /// <summary>从 mini 模式恢复到完整页面。</summary>
+    private void OnExpandClick(object? sender, RoutedEventArgs e)
+    {
+        if (!_mini)
+        {
+            return;
+        }
+        _mini = false;
+
+        MiniView.IsVisible = false;
+        FullView.IsVisible = true;
+        MinWidth = 880;
+        MinHeight = 620;
+        CanResize = true;
+        Topmost = _savedTopmost;
+        SystemDecorations = SystemDecorations.Full;
+        Background = new SolidColorBrush(Color.Parse("#F3F6F4"));
+        Width = _savedWidth > 0 ? _savedWidth : 1020;
+        Height = _savedHeight > 0 ? _savedHeight : 720;
+        Position = _savedPosition;
+        UpdateMiniTheme();
+    }
+
+    private void OnMiniExpandPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+        e.Handled = true;
+        OnExpandClick(null, new RoutedEventArgs());
+    }
+
+    private void OnMiniPillPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+        _miniDragOrigin = Position;
+        _miniDragStart = e.GetPosition(this);
+        e.Pointer.Capture(MiniPill);
+        e.Handled = true;
+    }
+
+    private void OnMiniPillPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_miniDragOrigin is not { } origin)
+        {
+            return;
+        }
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            _miniDragOrigin = null;
+            return;
+        }
+        var position = e.GetPosition(this);
+        var scale = RenderScaling;
+        Position = new PixelPoint(
+            origin.X + (int)Math.Round((position.X - _miniDragStart.X) * scale),
+            origin.Y + (int)Math.Round((position.Y - _miniDragStart.Y) * scale));
+    }
+
+    private void OnMiniPillPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        _miniDragOrigin = null;
+        e.Pointer.Capture(null);
+    }
+
+    private void SetStatusText(string text)
+    {
+        StatusText.Text = text;
+        MiniStatusText.Text = text;
+        // 已连接绿色、执行中琥珀色、网络不通（未连接/连接失败）红色。
+        var color = text.StartsWith("执行中") ? "#F59E0B"
+            : text.StartsWith("已连接") ? "#22C55E"
+            : "#EF4444";
+        var brush = new SolidColorBrush(Color.Parse(color));
+        StatusDot.Fill = brush;
+        MiniDot.Background = brush;
+    }
+
+    private void OnClearRecordingClick(object? sender, RoutedEventArgs e)
+    {
+        _hooks.ClearRecording();
+        _lastRecording = new();
+        ProjectNameBox.Text = "";
+        AppendLog("已新建录制（清除上一次未保存的录制）。");
+    }
+
+    /// <summary>N 键快捷键：主窗口聚焦且非录制、非文本输入时，触发“新建录制”。</summary>
+    private void OnMainWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.N && !_recording && e.Source is not TextBox)
+        {
+            OnClearRecordingClick(null, new RoutedEventArgs());
+            e.Handled = true;
+        }
+    }
+
+    private async void OnSaveProjectClick(object? sender, RoutedEventArgs e)
+    {
+        if (_server == null)
+        {
+            AppendLog("请先连接服务器。");
+            return;
+        }
+        if (_lastRecording.Count == 0)
+        {
+            AppendLog("没有可保存的录制。");
+            return;
+        }
+
+        var autoName = "录制 " + DateTime.Now.ToString("MM-dd HH:mm");
+        var dialog = new NamePromptWindow(autoName);
+        var name = await dialog.ShowDialog<string?>(this);
+        if (name == null)
+        {
+            return;
+        }
+        name = name.Trim();
+        if (name.Length == 0)
+        {
+            name = autoName;
+        }
+
+        try
+        {
+            var project = await _server.UploadProjectAsync(name, _lastRecording, CancellationToken.None);
+            ProjectNameBox.Text = name;
+            AppendLog($"已保存项目「{project.Name}」，ID {project.Id}");
+            await RefreshProjectsAsync();
+        }
+        catch (Exception ex)
+        {
+            AppendLog("保存失败：" + ex.Message);
+        }
+    }
+
+    private async void OnDeleteProjectClick(object? sender, RoutedEventArgs e)
+    {
+        if (_server == null)
+        {
+            AppendLog("请先连接服务器。");
+            return;
+        }
+        var index = ProjectsList.SelectedIndex;
+        if (index < 0 || index >= _projects.Count)
+        {
+            AppendLog("请先选择一个项目。");
+            return;
+        }
+        var project = _projects[index];
+        var prompt = new PasswordPromptWindow(
+            "删除项目",
+            $"删除「{project.Name}」",
+            "此操作不可恢复。请输入服务器登录密码以验证身份：",
+            "确认删除");
+        var password = await prompt.ShowDialog<string?>(this);
+        if (password == null)
+        {
+            return;
+        }
+        if (string.IsNullOrEmpty(password))
+        {
+            AppendLog("未输入密码，已取消删除。");
+            return;
+        }
+        try
+        {
+            await _server.DeleteProjectAsync(project.Id, password, CancellationToken.None);
+            AppendLog($"已删除项目「{project.Name}」。");
+            await RefreshProjectsAsync();
+        }
+        catch (Exception ex)
+        {
+            var msg = ex.Message;
+            if (msg.Contains("密码不正确"))
+            {
+                msg = "服务器登录密码不正确";
+            }
+            AppendLog("删除失败：" + msg);
+        }
+    }
+
+    private void StartAssignmentPolling()
+    {
+        _assignmentTimer?.Dispose();
+        _assignmentTimer = new System.Threading.Timer(async _ => await PollAssignmentsAsync(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5));
+    }
+
+    private async Task PollAssignmentsAsync()
+    {
+        var server = _server;
+        if (server == null || Volatile.Read(ref _promptOpen) != 0)
+        {
+            return;
+        }
+        try
+        {
+            var list = await server.GetAssignmentsAsync(CancellationToken.None);
+            var item = list.FirstOrDefault();
+            if (item == null || Interlocked.CompareExchange(ref _promptOpen, 1, 0) != 0)
+            {
+                return;
+            }
+            Dispatcher.UIThread.Post(() => ShowAssignmentPrompt(item));
+        }
+        catch
+        {
+            // 轮询失败不打断使用，下个周期继续。
+        }
+    }
+
+    private void ShowAssignmentPrompt(AssignmentDoc assignment)
+    {
+        if (_runCts != null)
+        {
+            Interlocked.Exchange(ref _promptOpen, 0);
+            _ = DeclineAssignmentAsync(assignment, "已有任务在执行，已自动忽略远程任务。");
+            return;
+        }
+
+        var prompt = new AssignmentPromptWindow(assignment.ProjectName, assignment.Loops);
+        prompt.Accepted += () => _ = AcceptAssignmentAsync(assignment);
+        prompt.Declined += () => _ = DeclineAssignmentAsync(assignment);
+        prompt.Closed += (_, _) => Interlocked.Exchange(ref _promptOpen, 0);
+        prompt.Show();
+    }
+
+    private async Task AcceptAssignmentAsync(AssignmentDoc assignment)
+    {
+        var server = _server;
+        if (server == null)
+        {
+            return;
+        }
+        try
+        {
+            await server.AckAssignmentAsync(assignment.Id, "accepted", CancellationToken.None);
+            AppendLog($"已接受远程任务「{assignment.ProjectName}」，循环 {assignment.Loops} 次。");
+            var project = await server.GetProjectAsync(assignment.ProjectId, CancellationToken.None);
+            await RunProjectAsync(project, Math.Max(1, assignment.Loops));
+            await server.AckAssignmentAsync(assignment.Id, "done", CancellationToken.None);
+            AppendLog("远程任务执行完成。");
+        }
+        catch (OperationCanceledException)
+        {
+            AppendLog("远程任务已停止。");
+        }
+        catch (Exception ex)
+        {
+            AppendLog("远程任务执行失败：" + ex.Message);
+        }
+    }
+
+    private async Task DeclineAssignmentAsync(AssignmentDoc assignment, string? reason = null)
+    {
+        try
+        {
+            if (_server != null)
+            {
+                await _server.AckAssignmentAsync(assignment.Id, "declined", CancellationToken.None);
+            }
+            AppendLog(reason ?? $"已忽略远程任务「{assignment.ProjectName}」。");
+        }
+        catch (Exception ex)
+        {
+            AppendLog("忽略远程任务失败：" + ex.Message);
+        }
+    }
+
+    private async Task RunProjectAsync(ProjectDoc project, int loops)
+    {
+        if (_runCts != null)
+        {
+            throw new InvalidOperationException("已有任务在执行");
+        }
+        loops = Math.Max(1, loops);
+        _runTotalLoops = loops;
+        _runCurrentLoop = 0;
+        _currentStepName = "";
+        _runCts = new CancellationTokenSource();
+        _hooks.ExecutionActive = true;
+        _miniByExecution = EnterMiniMode();
+        MiniRing.Progress = 0;
+        SetStatusText($"执行中 · {project.Name}");
+        UpdateMiniTheme();
+        UpdateExecutionMiniText();
+        try
+        {
+            _hooks.SetMouseLock(true); // 锁定物理鼠标：仅程序注入的键鼠动作可通过，按 Esc 可停止并解锁
+            var executor = new StepExecutor(
+                _input,
+                _windows,
+                _overlay,
+                _ => null,
+                AppendLog,
+                step =>
+                {
+                    _currentStepName = step.Name ?? "";
+                    Dispatcher.UIThread.Post(UpdateExecutionMiniText);
+                },
+                matcher: _matcher);
+            for (var i = 0; i < loops; i++)
+            {
+                _runCurrentLoop = i + 1;
+                Dispatcher.UIThread.Post(UpdateExecutionMiniText);
+                if (loops > 1)
+                {
+                    AppendLog($"[循环 {i + 1}/{loops}] {project.Name}");
+                }
+                await executor.RunAsync(project, _runCts.Token);
+            }
+            SetStatusText("已连接 · 空闲");
+        }
+        finally
+        {
+            _hooks.SetMouseLock(false); // 执行完成或 Esc 停止后恢复物理鼠标
+            _hooks.ExecutionActive = false;
+            MiniRing.IsVisible = false;
+            MiniRing.Progress = 0;
+            MiniLoopText.IsVisible = false;
+            _runCts?.Dispose();
+            _runCts = null;
+            UpdateMiniTheme();
+            if (_miniByExecution)
+            {
+                _miniByExecution = false;
+                ExitMiniMode();
+                SetStatusText(StatusText.Text ?? "已连接 · 空闲");
+            }
+        }
+    }
+
+    private async void OnRunProjectClick(object? sender, RoutedEventArgs e)
+    {
+        await RunProjectByIndexAsync(ProjectsList.SelectedIndex);
+    }
+
+    private async Task RunProjectByIndexAsync(int index)
+    {
+        if (_server == null)
+        {
+            AppendLog("请先连接服务器。");
+            return;
+        }
+        if (index < 0 || index >= _projects.Count)
+        {
+            AppendLog("请先选择一个项目。");
+            return;
+        }
+        if (_runCts != null)
+        {
+            AppendLog("已有任务在运行。");
+            return;
+        }
+
+        try
+        {
+            var project = await _server.GetProjectAsync(_projects[index].Id, CancellationToken.None);
+            await RunProjectAsync(project, 1);
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatusText("已连接 · 已停止");
+            AppendLog("执行已停止。");
+        }
+        catch (Exception ex)
+        {
+            SetStatusText("已连接 · 执行失败");
+            AppendLog("执行失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>项目列表右键菜单：重命名、保存到服务器、执行选中项目。</summary>
+    private void OnProjectsPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(ProjectsList).Properties.IsRightButtonPressed)
+        {
+            return;
+        }
+        var item = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true);
+        if (item == null)
+        {
+            return;
+        }
+        var index = ProjectsList.IndexFromContainer(item);
+        if (index < 0 || index >= _projects.Count)
+        {
+            return;
+        }
+        ProjectsList.SelectedIndex = index;
+        var project = _projects[index];
+
+        var menu = new ContextMenu { Placement = PlacementMode.Pointer };
+        var rename = new MenuItem { Header = "重命名" };
+        rename.Click += (_, _) => RenameProject(project);
+        var save = new MenuItem { Header = "保存到服务器" };
+        save.Click += async (_, _) => await SaveProjectToServerAsync(project);
+        var run = new MenuItem { Header = "执行选中项目" };
+        run.Click += async (_, _) => await RunProjectByIndexAsync(index);
+        menu.Items.Add(rename);
+        menu.Items.Add(save);
+        menu.Items.Add(run);
+        menu.Open(ProjectsList);
+        e.Handled = true;
+    }
+
+    private async void RenameProject(ProjectDoc project)
+    {
+        var dialog = new NamePromptWindow(
+            project.Name,
+            "重命名项目",
+            "输入新的项目名称",
+            "留空将保留当前名称。");
+        var name = (await dialog.ShowDialog<string?>(this))?.Trim();
+        if (string.IsNullOrWhiteSpace(name) || name == project.Name)
+        {
+            return;
+        }
+        if (_server == null)
+        {
+            AppendLog("请先连接服务器。");
+            return;
+        }
+        try
+        {
+            var full = await _server.GetProjectAsync(project.Id, CancellationToken.None);
+            await _server.UpdateProjectAsync(project.Id, name, full.Steps, CancellationToken.None);
+            AppendLog($"项目已重命名为「{name}」。");
+            await RefreshProjectsAsync();
+        }
+        catch (Exception ex)
+        {
+            AppendLog("重命名失败：" + ex.Message);
+        }
+    }
+
+    private async Task SaveProjectToServerAsync(ProjectDoc project)
+    {
+        if (_server == null)
+        {
+            AppendLog("请先连接服务器。");
+            return;
+        }
+        try
+        {
+            var full = await _server.GetProjectAsync(project.Id, CancellationToken.None);
+            await _server.UpdateProjectAsync(project.Id, project.Name, full.Steps, CancellationToken.None);
+            AppendLog($"「{project.Name}」已保存到服务器。");
+            await RefreshProjectsAsync();
+        }
+        catch (Exception ex)
+        {
+            AppendLog("保存到服务器失败：" + ex.Message);
+        }
+    }
+
+    private async void OnFlowClick(object? sender, RoutedEventArgs e)
+    {
+        if (_server == null)
+        {
+            AppendLog("请先连接服务器。");
+            return;
+        }
+        var index = ProjectsList.SelectedIndex;
+        if (index < 0 || index >= _projects.Count)
+        {
+            AppendLog("请先选择一个项目。");
+            return;
+        }
+        try
+        {
+            var project = await _server.GetProjectAsync(_projects[index].Id, CancellationToken.None);
+            var window = new FlowWindow(project, _server, p => RunProjectAsync(p, 1), AppendLog, _hooks);
+            window.Show(this);
+        }
+        catch (Exception ex)
+        {
+            AppendLog("打开积木流程失败：" + ex.Message);
+        }
+    }
+
+    private void AppendLog(string message)
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => AppendLog(message));
+            return;
+        }
+        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
+        LogBox.Text = string.IsNullOrEmpty(LogBox.Text) ? line : LogBox.Text + Environment.NewLine + line;
+        LogBox.CaretIndex = LogBox.Text?.Length ?? 0;
+    }
+
+    private void OnClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (!_exiting)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+
+        _runCts?.Cancel();
+        _heartbeatTimer?.Dispose();
+        _assignmentTimer?.Dispose();
+        _hooks.Dispose();
+        _tray?.Dispose();
+        _tray = null;
+        _server?.Dispose();
+    }
+}

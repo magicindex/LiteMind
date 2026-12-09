@@ -1,0 +1,4 @@
+#!/bin/bash
+CMD_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+"${CMD_DIR}/main" start 2>/dev/null || true
+exit 0

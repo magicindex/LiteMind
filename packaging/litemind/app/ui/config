@@ -1,0 +1,16 @@
+{
+  ".url": {
+    "litemind.main": {
+      "title": "弱机智能 LiteMind",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "gatewayPrefix": "/app/litemind",
+      "gatewaySocket": "app.sock",
+      "url": "/app/litemind",
+      "allUsers": false,
+      "control": {
+        "accessPerm": "readonly"
+      }
+    }
+  }
+}
