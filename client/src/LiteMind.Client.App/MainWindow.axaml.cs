@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private int _recordingCount;
     private bool _miniByRecording;
     private bool _miniByExecution;
+    private bool _miniByFlow;
     private int _runTotalLoops;
     private int _runCurrentLoop;
     private string _currentStepName = "";
@@ -108,7 +109,15 @@ public partial class MainWindow : Window
             _hooks.Start();
             SetupTray();
         }, DispatcherPriority.Background);
-        await ConnectAsync();
+        // 单机模式：启动不连接服务器，直接进入本地项目库，可独立录制/保存/执行。
+        if (_settings.OfflineMode)
+        {
+            EnterStandalone();
+        }
+        else
+        {
+            await ConnectAsync();
+        }
     }
 
     private void SetupTray()
@@ -171,6 +180,12 @@ public partial class MainWindow : Window
 
     private async Task ConnectAsync()
     {
+        // 已处于单机模式：不连接服务器，直接使用本地项目库。
+        if (_settings.OfflineMode)
+        {
+            EnterStandalone();
+            return;
+        }
         try
         {
             // 服务器地址与账号改在登录窗口填写；主界面只读显示组合地址。
@@ -180,8 +195,8 @@ public partial class MainWindow : Window
             {
                 if (!await ShowClientLoginAsync())
                 {
-                    SetStatusText("未认证");
-                    AppendLog("已取消认证，未连接服务器。");
+                    // 用户取消认证：进入单机模式，离网功能照常可用。
+                    EnterStandalone();
                     return;
                 }
             }
@@ -203,8 +218,7 @@ public partial class MainWindow : Window
                 ClearSessionToken();
                 if (!await ShowClientLoginAsync())
                 {
-                    SetStatusText("未认证");
-                    AppendLog("登录已过期，已取消，未连接服务器。");
+                    EnterStandalone();
                     return;
                 }
                 result = await RegisterCurrentAsync();
@@ -212,6 +226,7 @@ public partial class MainWindow : Window
 
             _server.SetToken(result.Token);
             _settings.ClientToken = result.Token;
+            _settings.OfflineMode = false;
             SettingsStore.Save(_settings);
 
             SetStatusText("已连接 · " + result.Name);
@@ -222,14 +237,61 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatusText("连接失败");
             AppendLog("连接失败：" + ex.Message);
+            // 连接失败：回退到本地项目库，保证离网时仍可录制/保存/执行；
+            // 不持久化 OfflineMode，下次启动会再试一次服务器。
+            EnterStandalone(persist: false);
+        }
+    }
+
+    /// <summary>进入单机模式：断开并清理服务器相关资源，加载本地项目库。
+    /// persist=false 用于连接失败的临时回退，不记住选择（下次启动仍尝试连接服务器）。</summary>
+    private void EnterStandalone(bool persist = true)
+    {
+        _server?.Dispose();
+        _server = null;
+        _heartbeatTimer?.Dispose();
+        _heartbeatTimer = null;
+        _assignmentTimer?.Dispose();
+        _assignmentTimer = null;
+        if (persist)
+        {
+            _settings.OfflineMode = true;
+            SettingsStore.Save(_settings);
+        }
+        UpdateServerDisplay();
+        SetStatusText("单机模式 · 本地项目库");
+        AppendLog(persist
+            ? "已进入单机模式：不连接服务器，项目保存在本地，可手工执行选中项目。"
+            : "服务器不可用，已切换到本地项目库（仍可录制、保存、执行选中项目）。");
+        _ = RefreshProjectsAsync();
+    }
+
+    /// <summary>从本地项目库加载项目到列表（单机模式专用）。</summary>
+    private void LoadLocalProjects()
+    {
+        try
+        {
+            _projects = LocalProjectStore.List();
+            ProjectsList.ItemsSource = _projects
+                .Select(project => $"{project.Name}（{project.Steps.Count} 节点）")
+                .ToList();
+            AppendLog($"已加载 {_projects.Count} 个本地项目（{LocalProjectStore.FolderPath}）");
+        }
+        catch (Exception ex)
+        {
+            AppendLog("加载本地项目失败：" + ex.Message);
         }
     }
 
     /// <summary>刷新主界面只读的服务器地址显示：http://ip:端口@用户名。</summary>
     private void UpdateServerDisplay()
     {
+        if (_settings.OfflineMode && _server == null)
+        {
+            ServerDisplayBox.Text = "单机模式 · 本地项目库（不连接服务器）";
+            return;
+        }
         var url = _settings.ServerUrl ?? "";
         var user = _settings.Username ?? "";
         ServerDisplayBox.Text = string.IsNullOrEmpty(user) ? url : $"{url}@{user}";
@@ -330,8 +392,10 @@ public partial class MainWindow : Window
 
     private async Task RefreshProjectsAsync()
     {
+        // 单机模式：从本地项目库加载，不走网络。
         if (_server == null)
         {
+            LoadLocalProjects();
             return;
         }
         try
@@ -392,7 +456,7 @@ public partial class MainWindow : Window
             ExitMiniMode();
         }
         UpdateMiniTheme();
-        SetStatusText(StatusText.Text ?? "已连接 · 空闲");
+        SetStatusText(StatusText.Text ?? (_server == null ? "单机模式 · 空闲" : "已连接 · 空闲"));
         Activate();
         AppendLog($"录制结束，共 {_lastRecording.Count} 个节点。");
         if (string.IsNullOrWhiteSpace(ProjectNameBox.Text))
@@ -521,7 +585,13 @@ public partial class MainWindow : Window
         AppendLog("已请求停止执行。");
     }
 
-    private void OnConnectClick(object? sender, RoutedEventArgs e) => _ = ConnectAsync();
+    private void OnConnectClick(object? sender, RoutedEventArgs e)
+    {
+        // 用户主动点“连接服务器”：退出单机模式，尝试连接。
+        _settings.OfflineMode = false;
+        SettingsStore.Save(_settings);
+        _ = ConnectAsync();
+    }
 
     private void OnRefreshClick(object? sender, RoutedEventArgs e) => _ = RefreshProjectsAsync();
 
@@ -662,9 +732,10 @@ public partial class MainWindow : Window
     {
         StatusText.Text = text;
         MiniStatusText.Text = text;
-        // 已连接绿色、执行中琥珀色、网络不通（未连接/连接失败）红色。
+        // 已连接绿色、执行中琥珀色、单机模式蓝色、网络不通（未连接/连接失败）红色。
         var color = text.StartsWith("执行中") ? "#F59E0B"
             : text.StartsWith("已连接") ? "#22C55E"
+            : text.StartsWith("单机") ? "#0EA5E9"
             : "#EF4444";
         var brush = new SolidColorBrush(Color.Parse(color));
         StatusDot.Fill = brush;
@@ -691,11 +762,6 @@ public partial class MainWindow : Window
 
     private async void OnSaveProjectClick(object? sender, RoutedEventArgs e)
     {
-        if (_server == null)
-        {
-            AppendLog("请先连接服务器。");
-            return;
-        }
         if (_lastRecording.Count == 0)
         {
             AppendLog("没有可保存的录制。");
@@ -715,6 +781,31 @@ public partial class MainWindow : Window
             name = autoName;
         }
 
+        // 单机模式：保存到本地项目库。
+        if (_server == null)
+        {
+            try
+            {
+                var project = new ProjectDoc
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Name = name,
+                    Steps = _lastRecording,
+                    CreatedAt = DateTimeOffset.Now,
+                    UpdatedAt = DateTimeOffset.Now
+                };
+                LocalProjectStore.Save(project);
+                ProjectNameBox.Text = name;
+                AppendLog($"已保存到本地项目库「{project.Name}」，ID {project.Id}");
+                LoadLocalProjects();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("保存失败：" + ex.Message);
+            }
+            return;
+        }
+
         try
         {
             var project = await _server.UploadProjectAsync(name, _lastRecording, CancellationToken.None);
@@ -730,11 +821,6 @@ public partial class MainWindow : Window
 
     private async void OnDeleteProjectClick(object? sender, RoutedEventArgs e)
     {
-        if (_server == null)
-        {
-            AppendLog("请先连接服务器。");
-            return;
-        }
         var index = ProjectsList.SelectedIndex;
         if (index < 0 || index >= _projects.Count)
         {
@@ -742,6 +828,31 @@ public partial class MainWindow : Window
             return;
         }
         var project = _projects[index];
+
+        // 单机模式：本地删除只需确认，无需服务器密码。
+        if (_server == null)
+        {
+            var confirm = new ConfirmWindow(
+                "删除项目",
+                $"删除本地项目「{project.Name}」？此操作不可恢复。",
+                "删除");
+            var ok = await confirm.ShowDialog<bool>(this);
+            if (!ok)
+            {
+                return;
+            }
+            if (LocalProjectStore.Delete(project.Id))
+            {
+                AppendLog($"已删除本地项目「{project.Name}」。");
+                LoadLocalProjects();
+            }
+            else
+            {
+                AppendLog("删除失败：文件不存在或无法删除。");
+            }
+            return;
+        }
+
         var prompt = new PasswordPromptWindow(
             "删除项目",
             $"删除「{project.Name}」",
@@ -903,7 +1014,7 @@ public partial class MainWindow : Window
                 }
                 await executor.RunAsync(project, _runCts.Token);
             }
-            SetStatusText("已连接 · 空闲");
+            SetStatusText(_server == null ? "单机模式 · 空闲" : "已连接 · 空闲");
         }
         finally
         {
@@ -919,7 +1030,7 @@ public partial class MainWindow : Window
             {
                 _miniByExecution = false;
                 ExitMiniMode();
-                SetStatusText(StatusText.Text ?? "已连接 · 空闲");
+                SetStatusText(StatusText.Text ?? (_server == null ? "单机模式 · 空闲" : "已连接 · 空闲"));
             }
         }
     }
@@ -931,11 +1042,6 @@ public partial class MainWindow : Window
 
     private async Task RunProjectByIndexAsync(int index)
     {
-        if (_server == null)
-        {
-            AppendLog("请先连接服务器。");
-            return;
-        }
         if (index < 0 || index >= _projects.Count)
         {
             AppendLog("请先选择一个项目。");
@@ -949,17 +1055,26 @@ public partial class MainWindow : Window
 
         try
         {
-            var project = await _server.GetProjectAsync(_projects[index].Id, CancellationToken.None);
+            // 单机模式：从本地项目库读取；在线：从服务器读取（含完整步骤）。
+            ProjectDoc project;
+            if (_server == null)
+            {
+                project = LocalProjectStore.Get(_projects[index].Id) ?? _projects[index];
+            }
+            else
+            {
+                project = await _server.GetProjectAsync(_projects[index].Id, CancellationToken.None);
+            }
             await RunProjectAsync(project, 1);
         }
         catch (OperationCanceledException)
         {
-            SetStatusText("已连接 · 已停止");
+            SetStatusText(_server == null ? "单机模式 · 已停止" : "已连接 · 已停止");
             AppendLog("执行已停止。");
         }
         catch (Exception ex)
         {
-            SetStatusText("已连接 · 执行失败");
+            SetStatusText(_server == null ? "单机模式 · 执行失败" : "已连接 · 执行失败");
             AppendLog("执行失败：" + ex.Message);
         }
     }
@@ -987,12 +1102,16 @@ public partial class MainWindow : Window
         var menu = new ContextMenu { Placement = PlacementMode.Pointer };
         var rename = new MenuItem { Header = "重命名" };
         rename.Click += (_, _) => RenameProject(project);
-        var save = new MenuItem { Header = "保存到服务器" };
-        save.Click += async (_, _) => await SaveProjectToServerAsync(project);
         var run = new MenuItem { Header = "执行选中项目" };
         run.Click += async (_, _) => await RunProjectByIndexAsync(index);
         menu.Items.Add(rename);
-        menu.Items.Add(save);
+        // 只有在线时才显示“保存到服务器”；单机模式项目本身就在本地。
+        if (_server != null)
+        {
+            var save = new MenuItem { Header = "保存到服务器" };
+            save.Click += async (_, _) => await SaveProjectToServerAsync(project);
+            menu.Items.Add(save);
+        }
         menu.Items.Add(run);
         menu.Open(ProjectsList);
         e.Handled = true;
@@ -1010,9 +1129,22 @@ public partial class MainWindow : Window
         {
             return;
         }
+        // 单机模式：直接改本地文件的名称并保存。
         if (_server == null)
         {
-            AppendLog("请先连接服务器。");
+            try
+            {
+                var full = LocalProjectStore.Get(project.Id) ?? project;
+                full.Name = name;
+                full.UpdatedAt = DateTimeOffset.Now;
+                LocalProjectStore.Save(full);
+                AppendLog($"本地项目已重命名为「{name}」。");
+                LoadLocalProjects();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("重命名失败：" + ex.Message);
+            }
             return;
         }
         try
@@ -1050,11 +1182,6 @@ public partial class MainWindow : Window
 
     private async void OnFlowClick(object? sender, RoutedEventArgs e)
     {
-        if (_server == null)
-        {
-            AppendLog("请先连接服务器。");
-            return;
-        }
         var index = ProjectsList.SelectedIndex;
         if (index < 0 || index >= _projects.Count)
         {
@@ -1063,9 +1190,49 @@ public partial class MainWindow : Window
         }
         try
         {
-            var project = await _server.GetProjectAsync(_projects[index].Id, CancellationToken.None);
-            var window = new FlowWindow(project, _server, p => RunProjectAsync(p, 1), AppendLog, _hooks);
-            window.Show(this);
+            // 单机模式：从本地读取并把保存/重载回调指向本地项目库。
+            ProjectDoc project;
+            Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null;
+            Func<Task<ProjectDoc>>? reloadLocal = null;
+            if (_server == null)
+            {
+                project = LocalProjectStore.Get(_projects[index].Id) ?? _projects[index];
+                saveLocal = p =>
+                {
+                    LocalProjectStore.Save(p);
+                    return Task.FromResult(p);
+                };
+                reloadLocal = () => Task.FromResult(LocalProjectStore.Get(project.Id) ?? project);
+            }
+            else
+            {
+                project = await _server.GetProjectAsync(_projects[index].Id, CancellationToken.None);
+            }
+            var window = new FlowWindow(project, _server, p => RunProjectAsync(p, 1), AppendLog, _hooks, saveLocal, reloadLocal);
+            // 打开积木流程时，主窗口收起为右下角 mini 胶囊；积木窗口关闭后自动恢复。
+            _miniByFlow = EnterMiniMode();
+            window.Closed += (_, _) =>
+            {
+                if (_miniByFlow)
+                {
+                    _miniByFlow = false;
+                    ExitMiniMode();
+                }
+            };
+            try
+            {
+                window.Show(this);
+            }
+            catch
+            {
+                // 显示失败时立即恢复主窗口，避免卡在 mini 模式。
+                if (_miniByFlow)
+                {
+                    _miniByFlow = false;
+                    ExitMiniMode();
+                }
+                throw;
+            }
         }
         catch (Exception ex)
         {

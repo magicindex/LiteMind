@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	appVersion   = "0.1.8"
+	appVersion   = "0.1.9"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"

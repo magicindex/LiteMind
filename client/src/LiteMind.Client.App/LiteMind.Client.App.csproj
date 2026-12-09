@@ -8,7 +8,7 @@
     <ApplicationIcon>Assets\litemind.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- 版本与版权元数据：会写入 exe 文件属性（详细信息）的版本/产品/公司/版权字段。 -->
-    <Version>2026.12.10.4</Version>
+    <Version>2026.12.10.8</Version>
     <Product>弱机智能 LiteMind</Product>
     <Company>cyberzero</Company>
     <Authors>cyberzero</Authors>
@@ -24,6 +24,10 @@
     <DebuggerSupport>false</DebuggerSupport>
     <PublishTrimmed>true</PublishTrimmed>
     <TrimMode>partial</TrimMode>
+    <!-- 裁剪/发布默认会关闭基于反射的 System.Text.Json 序列化，导致 SettingsStore / LocalProjectStore /
+         ServerClient 的 Deserialize<T>/Serialize<T> 抛 InvalidOperationException。这里显式重新启用反射，
+         配合 TrimmerRootAssembly=LiteMind.Client.Core 保住 DTO 成员，运行时反射即可正常解析。 -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
 
   <!-- 裁剪时保住 DTO 所在程序集，避免 System.Text.Json 反射（反）序列化丢字段 -->

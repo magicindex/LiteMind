@@ -1,0 +1,118 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace LiteMind.Client.Core;
+
+/// <summary>单机本地项目库：每个项目一个 JSON 文件，存放在 %AppData%\LiteMind\projects\。
+/// 序列化选项与服务端保持一致（camelCase + 忽略大小写 + 忽略 null），因此服务器导出的项目文件
+/// 可直接放入此目录在单机模式下运行，反之本地项目文件也与服务端格式兼容。</summary>
+public static class LocalProjectStore
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        WriteIndented = true
+    };
+
+    /// <summary>本地项目库目录。</summary>
+    public static string FolderPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "LiteMind", "projects");
+
+    private static string FilePathOf(string id) => Path.Combine(FolderPath, id + ".json");
+
+    /// <summary>列出全部本地项目，按更新时间倒序。损坏文件自动跳过。</summary>
+    public static List<ProjectDoc> List()
+    {
+        var list = new List<ProjectDoc>();
+        if (!Directory.Exists(FolderPath))
+        {
+            return list;
+        }
+        foreach (var file in Directory.EnumerateFiles(FolderPath, "*.json"))
+        {
+            ProjectDoc? doc = null;
+            try
+            {
+                doc = JsonSerializer.Deserialize<ProjectDoc>(File.ReadAllText(file), Options);
+            }
+            catch
+            {
+                // 损坏文件跳过，不影响其它项目。
+            }
+            if (doc != null && !string.IsNullOrWhiteSpace(doc.Name))
+            {
+                if (string.IsNullOrEmpty(doc.Id))
+                {
+                    doc.Id = Path.GetFileNameWithoutExtension(file);
+                }
+                list.Add(doc);
+            }
+        }
+        return list.OrderByDescending(p => p.UpdatedAt).ToList();
+    }
+
+    /// <summary>读取单个本地项目；不存在或损坏返回 null。</summary>
+    public static ProjectDoc? Get(string id)
+    {
+        if (string.IsNullOrEmpty(id))
+        {
+            return null;
+        }
+        var file = FilePathOf(id);
+        if (!File.Exists(file))
+        {
+            return null;
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<ProjectDoc>(File.ReadAllText(file), Options);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>保存（新增或覆盖）一个本地项目，自动写入/更新 Id 与时间戳。</summary>
+    public static void Save(ProjectDoc project)
+    {
+        if (string.IsNullOrWhiteSpace(project.Id))
+        {
+            project.Id = Guid.NewGuid().ToString("N");
+        }
+        var now = DateTimeOffset.Now;
+        if (project.CreatedAt == default)
+        {
+            project.CreatedAt = now;
+        }
+        project.UpdatedAt = now;
+        Directory.CreateDirectory(FolderPath);
+        File.WriteAllText(FilePathOf(project.Id), JsonSerializer.Serialize(project, Options));
+    }
+
+    /// <summary>删除本地项目文件。返回是否实际删除。</summary>
+    public static bool Delete(string id)
+    {
+        if (string.IsNullOrEmpty(id))
+        {
+            return false;
+        }
+        var file = FilePathOf(id);
+        if (!File.Exists(file))
+        {
+            return false;
+        }
+        try
+        {
+            File.Delete(file);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}

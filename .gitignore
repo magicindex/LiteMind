@@ -1,8 +1,10 @@
-# ===== 构建产物 / 发布包（可再生，不入库）=====
+# ===== 构建产物 / 发布包（默认不入库，白名单保留当前发布版本）=====
 **/bin/
 **/obj/
 **/publish/
-dist/
+dist/*
+!dist/LiteMind.Client-2026.12.10.8-win-x64.zip
+!dist/litemind-0.1.9.fpk
 
 # 服务端编译产物（Windows / Linux 二进制）
 /server/server.exe

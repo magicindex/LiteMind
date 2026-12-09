@@ -1,0 +1,111 @@
+# 弱机智能 LiteMind
+
+LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 和 **飞牛 fnOS 服务端** 组成。它把鼠标点击、拖动、键盘输入、文本粘贴和等待等操作保存为可视化积木流程，支持本机回放，也支持由飞牛服务端统一管理并下发到多台客户端执行。
+
+## 下载
+
+| 组件 | 当前版本 | 安装包 |
+| --- | --- | --- |
+| Windows 客户端（x64） | 2026.12.10.8 | [LiteMind.Client-2026.12.10.8-win-x64.zip](dist/LiteMind.Client-2026.12.10.8-win-x64.zip) |
+| 飞牛 fnOS 服务端（x86_64） | 0.1.9 | [litemind-0.1.9.fpk](dist/litemind-0.1.9.fpk) |
+
+也可以访问仓库的 [Releases](http://192.168.3.200:3000/cyberzero/LiteMind/releases) 页面下载已发布版本。
+
+Windows 客户端 ZIP 的 SHA-256：
+
+```text
+B522AB3D471B301A9DD0A705BA40EFA0CD89A34CC305560ABCD9B5EE162F0113
+```
+
+## 主要功能
+
+- **键鼠录制与回放**：支持单击、双击、拖动、快捷键、文本粘贴、等待和鼠标归零。
+- **可视化积木流程**：编辑节点名称、坐标、位移、按键和延时，支持排序、复制、粘贴与删除。
+- **拖动路径拾取**：拖动节点按「按下记录起点 → 移动预览 → 松开记录终点」一次完成采集，并自动计算位移。
+- **快捷键拾取**：点击快捷键节点的「拾取」按钮，直接按下组合键完成录入，按 Esc 取消。
+- **坐标现场校准**：通过屏幕浮层重新拾取固定坐标，支持多显示器与 DPI 缩放。
+- **单机模式**：不连接服务器也能保存本地项目并手动执行。
+- **多终端任务**：服务端保存项目并下发到在线 Windows 客户端，支持循环执行和状态回传。
+- **窗口定位与找图校正**：按窗口标题匹配目标位置，降低窗口移动造成的影响。
+
+## 界面截图
+
+### Windows 客户端主窗口
+
+支持录制、项目保存、单机执行、服务器连接和开机自启。
+
+![Windows 客户端主窗口](docs/screenshots/client-main.png)
+
+### 积木流程编辑
+
+拖动节点显示起点、位移和执行参数；底部工具栏使用图标按钮并提供鼠标悬浮提示。
+
+![积木流程编辑](docs/screenshots/client-flow.png)
+
+### 快捷键拾取
+
+捕获窗口支持 Ctrl、Shift、Alt、Win 组合键，录入后自动回填到当前节点。
+
+![快捷键拾取](docs/screenshots/client-hotkey-picker.png)
+
+## 安装与启动
+
+### Windows 客户端
+
+1. 下载并完整解压 `LiteMind.Client-2026.12.10.8-win-x64.zip`。
+2. 保持 `LiteMind.Client.App.exe` 与压缩包内的三个 DLL 位于同一目录。
+3. 双击 `LiteMind.Client.App.exe` 启动，无需单独安装 .NET 运行时。
+4. 仅在单机使用时可直接新建或选择本地项目；需要远程任务时，填写服务器地址并连接。
+
+常用快捷键：`F9` 开始/停止录制，`Esc` 停止录制或执行，`N` 新建录制。
+
+### 飞牛 fnOS 服务端
+
+1. 在飞牛应用中心选择手动安装，上传 `litemind-0.1.9.fpk`。
+2. 安装完成后，从飞牛桌面打开「弱机智能 LiteMind」。
+3. 服务端默认端口为 `7801`；Windows 客户端连接地址通常为 `http://飞牛IP:7801`。
+4. 在网页管理端创建、编辑并保存项目，再选择在线客户端下发执行。
+
+> 执行自动化前请先确认目标窗口和操作内容，避免误操作。执行期间可随时按 `Esc` 停止。
+
+## 从源码构建
+
+### Windows 客户端
+
+需要 .NET 8 SDK：
+
+```powershell
+dotnet publish client/src/LiteMind.Client.App/LiteMind.Client.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o client/publish/win-x64
+```
+
+### 飞牛服务端
+
+需要 Go 1.22 或更高版本。在项目根目录交叉编译 Linux x86_64 二进制：
+
+```powershell
+$env:GOOS = 'linux'
+$env:GOARCH = 'amd64'
+$env:CGO_ENABLED = '0'
+go -C server build -trimpath -ldflags '-s -w' -o ../packaging/litemind/app/litemind-server .
+```
+
+将 `packaging/litemind` 上传到安装了 `fnpack` 的 fnOS 环境后执行：
+
+```sh
+fnpack build --nosign
+```
+
+## 目录结构
+
+```text
+client/                 Windows 客户端（Avalonia / .NET 8）
+server/                 飞牛服务端（Go）与网页管理端
+packaging/litemind/     fnOS FPK 打包配置
+docs/screenshots/      README 界面截图
+dist/                   本次发布的客户端与飞牛安装包
+scripts/                构建与部署辅助脚本
+```
+
+## 许可证
+
+依据 [GPL-3.0](LICENSE) 许可分发。开发者：cyberzero。

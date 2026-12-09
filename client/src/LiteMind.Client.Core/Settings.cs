@@ -14,6 +14,10 @@ public sealed class ClientSettings
 
     /// <summary>上一次成功认证的用户名，供登录窗预填。</summary>
     public string AuthUsername { get; set; } = "";
+
+    /// <summary>是否进入单机模式：为 true 时启动不连接服务器，项目全部走本地项目库，
+    /// 可独立录制/保存/手工执行选中项目。点“连接服务器”会重置为 false。</summary>
+    public bool OfflineMode { get; set; } = false;
 }
 
 public static class SettingsStore

@@ -20,7 +20,9 @@ namespace LiteMind.Client.App;
 /// <summary>客户端积木流程页面：可视化节点、执行一次、现场校准并保存。</summary>
 public sealed class FlowWindow : Window
 {
-    private readonly ServerClient _server;
+    private readonly ServerClient? _server;
+    private readonly Func<ProjectDoc, Task<ProjectDoc>>? _saveLocal;
+    private readonly Func<Task<ProjectDoc>>? _reloadLocal;
     private readonly Func<ProjectDoc, Task> _runOnce;
     private readonly Action<string> _log;
     private readonly StackPanel _blocks = new();
@@ -32,10 +34,12 @@ public sealed class FlowWindow : Window
     private VirtualCursorWindow? _virtualPicker;
     private StepDoc? _clipboard;
 
-    public FlowWindow(ProjectDoc project, ServerClient server, Func<ProjectDoc, Task> runOnce, Action<string> log, WindowsInputService? hooks = null)
+    public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, WindowsInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<Task<ProjectDoc>>? reloadLocal = null)
     {
         _project = project;
         _server = server;
+        _saveLocal = saveLocal;
+        _reloadLocal = reloadLocal;
         _runOnce = runOnce;
         _log = log;
 
@@ -57,7 +61,7 @@ public sealed class FlowWindow : Window
         };
         var hint = new TextBlock
         {
-            Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标；“拾取坐标”记录固定屏幕位置，“拾取窗口位置”记录相对目标窗口的偏移。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。",
+            Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标。拖动节点拾取时「按下=起点、移动后松开=终点」自动记录位移；快捷键可点「拾取」直接按组合键录入。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。",
             FontSize = 12,
             Margin = new Thickness(0, 4, 0, 10),
             TextWrapping = TextWrapping.Wrap,
@@ -73,37 +77,21 @@ public sealed class FlowWindow : Window
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
         };
 
-        var run = MakeButton("执行当前动作");
+        // 底部工具条：图标按钮 + 悬浮提示，整合成一排。
+        var run = MakeIconButton("M8,5 L19,12 L8,19 Z", "执行当前选中的动作（仅验证这一步）", "#FFFFFF", primary: true);
         run.Click += async (_, _) => await ExecuteSelectedAsync();
-        var pickAbsolute = MakeButton("拾取坐标");
+        var pickAbsolute = MakeIconButton("M12,3 A9,9 0 1 0 12,21 A9,9 0 1 0 12,3 M12,7 V17 M7,12 H17", "拾取坐标：记录屏幕上的固定像素位置，窗口移动后位置不变", "#14201A");
         pickAbsolute.Click += (_, _) => PickPoint(false);
-        ToolTip.SetTip(pickAbsolute, "绝对坐标：记录屏幕上的固定像素位置，窗口移动后位置不变。");
-        var pickWindow = MakeButton("拾取窗口位置");
-        pickWindow.Click += (_, _) => PickPoint(true);
-        ToolTip.SetTip(pickWindow, "窗口相对坐标：记录相对目标窗口左上角的偏移，窗口移动后仍能定位。");
-        var save = MakeButton("保存到服务器");
+        var save = MakeIconButton("M5,4 H16 L19,7 V20 H5 Z M8,4 V9 H15 V4 M8,20 V14 H16 V20", "保存当前流程（在线存服务器 / 单机存本地项目库）", "#14201A");
         save.Click += async (_, _) => await SaveAsync();
-        var refresh = MakeButton("刷新");
-        refresh.Click += async (_, _) => await RefreshAsync();
-
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Margin = new Thickness(0, 12, 0, 0)
-        };
-        actions.Children.Add(run);
-        actions.Children.Add(pickAbsolute);
-        actions.Children.Add(pickWindow);
-        actions.Children.Add(save);
-        actions.Children.Add(refresh);
 
         var batchLabel = new TextBlock
         {
-            Text = "一键修改延时",
+            Text = "全部延时",
             FontSize = 12,
             Foreground = new SolidColorBrush(Color.Parse("#66756D")),
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 0, 0)
         };
         var batchDelayBox = new TextBox
         {
@@ -121,19 +109,33 @@ public sealed class FlowWindow : Window
             Foreground = new SolidColorBrush(Color.Parse("#66756D")),
             VerticalAlignment = VerticalAlignment.Center
         };
-        var batchApply = MakeButton("应用到全部");
+        var batchApply = MakeIconButton("M5,12 L10,17 L19,7", "把延时应用到全部节点", "#14201A");
         batchApply.Click += (_, _) => ApplyDelayToAll(batchDelayBox);
-        var batchRow = new StackPanel
+
+        var separator = new Border
+        {
+            Width = 1,
+            Height = 24,
+            Background = new SolidColorBrush(Color.Parse("#E1E9E4")),
+            Margin = new Thickness(4, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 8,
-            Margin = new Thickness(0, 10, 0, 0),
+            Margin = new Thickness(0, 12, 0, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
-        batchRow.Children.Add(batchLabel);
-        batchRow.Children.Add(batchDelayBox);
-        batchRow.Children.Add(batchUnit);
-        batchRow.Children.Add(batchApply);
+        row.Children.Add(run);
+        row.Children.Add(pickAbsolute);
+        row.Children.Add(save);
+        row.Children.Add(separator);
+        row.Children.Add(batchLabel);
+        row.Children.Add(batchDelayBox);
+        row.Children.Add(batchUnit);
+        row.Children.Add(batchApply);
 
         _status.Text = string.Empty;
         _status.FontSize = 12;
@@ -149,8 +151,7 @@ public sealed class FlowWindow : Window
         };
 
         var bottom = new StackPanel();
-        bottom.Children.Add(actions);
-        bottom.Children.Add(batchRow);
+        bottom.Children.Add(row);
         bottom.Children.Add(_status);
 
         var root = new Grid
@@ -168,12 +169,33 @@ public sealed class FlowWindow : Window
         RenderBlocks();
     }
 
-    private static Button MakeButton(string text) => new()
+    /// <summary>生成一个仅含图标的方形按钮，并挂上悬浮提示（鼠标悬停显示）。</summary>
+    private static Button MakeIconButton(string data, string tooltip, string stroke, bool primary = false)
     {
-        Content = text,
-        Height = 34,
-        Padding = new Thickness(12, 0)
-    };
+        var icon = new Avalonia.Controls.Shapes.Path
+        {
+            Data = Geometry.Parse(data),
+            Stroke = new SolidColorBrush(Color.Parse(stroke)),
+            StrokeThickness = 1.8,
+            Width = 16,
+            Height = 16,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var button = new Button
+        {
+            Content = icon,
+            Width = 36,
+            Height = 36,
+            Padding = new Thickness(0),
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        button.Classes.Add("btn");
+        button.Classes.Add(primary ? "btn-primary" : "btn-ghost");
+        ToolTip.SetTip(button, tooltip);
+        return button;
+    }
 
     private void RenderBlocks()
     {
@@ -247,7 +269,7 @@ public sealed class FlowWindow : Window
             VerticalContentAlignment = VerticalAlignment.Center
         };
         nameBox.TextChanged += (_, _) => step.Name = nameBox.Text ?? "";
-        nameBox.LostFocus += (_, _) => SetStatus("节点名称已修改，点击“保存到服务器”后生效。");
+        nameBox.LostFocus += (_, _) => SetStatus("节点名称已修改，点击保存后生效。");
 
         var summary = new TextBlock
         {
@@ -378,6 +400,11 @@ public sealed class FlowWindow : Window
         var (currentX, currentY) = CurrentPickPoint(step);
 
         _virtualPicker?.Close();
+        if (step.Type == "drag")
+        {
+            PickDragPath(step, currentX, currentY);
+            return;
+        }
         var picker = new VirtualCursorWindow(currentX, currentY);
         _virtualPicker = picker;
         picker.Confirmed += (x, y) => Dispatcher.UIThread.Post(() =>
@@ -416,6 +443,60 @@ public sealed class FlowWindow : Window
     {
         WindowState = WindowState.Normal;
         Activate();
+    }
+
+    /// <summary>拖动节点拾取：一次「按下起点 → 移动 → 松开终点」手势，自动写回起点与位移。</summary>
+    private void PickDragPath(StepDoc step, int currentX, int currentY)
+    {
+        var picker = new VirtualCursorWindow(currentX, currentY, dragMode: true);
+        _virtualPicker = picker;
+        picker.DragConfirmed += (sx, sy, ex, ey) => Dispatcher.UIThread.Post(() =>
+        {
+            if (_virtualPicker == picker)
+            {
+                _virtualPicker = null;
+            }
+            if (!IsVisible)
+            {
+                return;
+            }
+            RestoreAfterPick();
+            ApplyDragPath(step, sx, sy, ex, ey);
+        });
+        picker.Cancelled += () => Dispatcher.UIThread.Post(() =>
+        {
+            if (_virtualPicker == picker)
+            {
+                _virtualPicker = null;
+            }
+            if (!IsVisible)
+            {
+                return;
+            }
+            RestoreAfterPick();
+            SetStatus("已取消拾取拖动路径。");
+        });
+
+        SetStatus("在起点按住左键，拖到终点后松开，自动记录起点与位移；Esc 取消。");
+        WindowState = WindowState.Minimized;
+        picker.Show();
+    }
+
+    private void ApplyDragPath(StepDoc step, int startX, int startY, int endX, int endY)
+    {
+        var absolute = EnsureAbsolute(step);
+        absolute.X = startX;
+        absolute.Y = startY;
+        step.Locator!.Mode = "absolute";
+        step.Locator.Window = null;
+        step.Locator.Offset = null;
+        UseExactCoordinate(step);
+        SetParam(step, "dx", JsonSerializer.SerializeToElement(endX - startX));
+        SetParam(step, "dy", JsonSerializer.SerializeToElement(endY - startY));
+        // 执行时 path 优先于 dx/dy，必须清掉旧路径，否则拾取的终点不生效。
+        step.Params!.Remove("path");
+        RenderBlocks();
+        SetStatus($"拖动路径已更新：起点 ({startX}, {startY}) → 终点 ({endX}, {endY})，位移 ({endX - startX}, {endY - startY})，记得保存。");
     }
 
     /// <summary>计算节点实际执行位置；窗口相对模式下按窗口偏移换算，保证浮层起点与执行点一致。</summary>
@@ -506,6 +587,20 @@ public sealed class FlowWindow : Window
     {
         try
         {
+            if (_saveLocal != null)
+            {
+                _project.UpdatedAt = DateTimeOffset.Now;
+                _project = await _saveLocal(_project);
+                RenderBlocks();
+                SetStatus("已保存到本地项目库。");
+                _log($"流程校准已保存：{_project.Name}");
+                return;
+            }
+            if (_server == null)
+            {
+                SetStatus("保存失败：未连接服务器且无本地项目。");
+                return;
+            }
             _project = await _server.UpdateProjectAsync(_project.Id, _project.Name, _project.Steps, CancellationToken.None);
             RenderBlocks();
             SetStatus("已保存到服务器。");
@@ -521,6 +616,19 @@ public sealed class FlowWindow : Window
     {
         try
         {
+            if (_reloadLocal != null)
+            {
+                _project = await _reloadLocal();
+                _selected = -1;
+                RenderBlocks();
+                SetStatus("已从本地项目库刷新。");
+                return;
+            }
+            if (_server == null)
+            {
+                SetStatus("刷新失败：未连接服务器且无本地项目。");
+                return;
+            }
             _project = await _server.GetProjectAsync(_project.Id, CancellationToken.None);
             _selected = -1;
             RenderBlocks();
@@ -588,7 +696,7 @@ public sealed class FlowWindow : Window
             {
                 SetDelayMs(step, ms);
                 summary.Text = Summary(step);
-                SetStatus("延时执行已修改，点击“保存到服务器”后生效。");
+                SetStatus("延时执行已修改，点击保存后生效。");
             }
             valueBox!.Text = FormatSeconds(DelayMs(step));
         }, 40);
@@ -627,7 +735,7 @@ public sealed class FlowWindow : Window
                 SetDelayMs(step, DelayMs(step) + delta);
                 valueBox!.Text = FormatSeconds(DelayMs(step));
                 summary.Text = Summary(step);
-                SetStatus("延时执行已修改，点击“保存到服务器”后生效。");
+                SetStatus("延时执行已修改，点击保存后生效。");
             };
             return button;
         }
@@ -763,7 +871,7 @@ public sealed class FlowWindow : Window
             case "hotkey":
             {
                 fields.Add(InlineLabel("按下"));
-                fields.Add(Cell(MakeCommitBox(KeysSummary(p), text =>
+                var keyBox = MakeCommitBox(KeysSummary(p), text =>
                 {
                     var keys = text
                         .Split(new[] { ',', '+', '，', '、', ' ' }, StringSplitOptions.RemoveEmptyEntries)
@@ -775,7 +883,19 @@ public sealed class FlowWindow : Window
                         SetParam(step, "keys", JsonSerializer.SerializeToElement(keys));
                         summary.Text = Summary(step);
                     }
-                }, 150)));
+                }, 150);
+                fields.Add(Cell(keyBox));
+                var pickKey = new Button
+                {
+                    Content = "拾取",
+                    Height = 26,
+                    FontSize = 12,
+                    Padding = new Thickness(8, 0),
+                    VerticalContentAlignment = VerticalAlignment.Center
+                };
+                ToolTip.SetTip(pickKey, "点击后按下键盘组合键自动填入（如 Ctrl+C），Esc 取消");
+                pickKey.Click += (_, _) => CaptureHotkey(step, keyBox, summary);
+                fields.Add(Cell(pickKey));
                 break;
             }
             case "mouse_home":
@@ -832,7 +952,7 @@ public sealed class FlowWindow : Window
         _project.Steps.Insert(to, step);
         _selected = to;
         RenderBlocks();
-        SetStatus("节点顺序已调整，点击“保存到服务器”后生效。");
+        SetStatus("节点顺序已调整，点击保存后生效。");
     }
 
     private void DeleteStep(int index)
@@ -851,7 +971,7 @@ public sealed class FlowWindow : Window
             _selected--;
         }
         RenderBlocks();
-        SetStatus("已删除节点，点击“保存到服务器”后生效。");
+        SetStatus("已删除节点，点击保存后生效。");
     }
 
     private void PasteStep(int index)
@@ -866,7 +986,7 @@ public sealed class FlowWindow : Window
         _project.Steps.Insert(insert, copy);
         _selected = insert;
         RenderBlocks();
-        SetStatus("已粘贴节点，点击“保存到服务器”后生效。");
+        SetStatus("已粘贴节点，点击保存后生效。");
     }
 
     private static StepDoc CloneStep(StepDoc src) => new()
@@ -1174,5 +1294,186 @@ public sealed class FlowWindow : Window
         }
         var index = title.LastIndexOf(" - ", StringComparison.Ordinal);
         return index > 0 && index + 3 < title.Length ? title[(index + 3)..].Trim() : title.Trim();
+    }
+
+    /// <summary>快捷键拾取：弹出捕获小窗，按下组合键后自动填入 keys。</summary>
+    private void CaptureHotkey(StepDoc step, TextBox box, TextBlock summary)
+    {
+        var dialog = new HotkeyCaptureWindow();
+        dialog.Confirmed += keys =>
+        {
+            SetParam(step, "keys", JsonSerializer.SerializeToElement(keys));
+            box.Text = string.Join(" + ", keys);
+            summary.Text = Summary(step);
+            SetStatus($"已拾取快捷键 {string.Join("+", keys)}，记得保存。");
+        };
+        dialog.Cancelled += () => SetStatus("已取消拾取快捷键。");
+        _ = dialog.ShowDialog(this);
+    }
+
+    /// <summary>快捷键拾取小窗：聚焦后捕获键盘组合键，含主键时自动完成，Esc 取消。</summary>
+    private sealed class HotkeyCaptureWindow : Window
+    {
+        private readonly TextBlock _preview = new();
+        private readonly TextBlock _tip = new();
+        private bool _finished;
+
+        public event Action<string[]>? Confirmed;
+        public event Action? Cancelled;
+
+        public HotkeyCaptureWindow()
+        {
+            Title = "拾取快捷键";
+            Icon = AppIcons.Window;
+            Width = 380;
+            Height = 180;
+            CanResize = false;
+            ShowInTaskbar = false;
+            Topmost = true;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            Background = new SolidColorBrush(Color.Parse("#FFFFFF"));
+
+            var title = new TextBlock
+            {
+                Text = "请按下要拾取的组合键",
+                FontSize = 14,
+                FontWeight = FontWeight.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Foreground = new SolidColorBrush(Color.Parse("#14201A"))
+            };
+            _preview.Text = "…";
+            _preview.FontSize = 24;
+            _preview.FontWeight = FontWeight.SemiBold;
+            _preview.HorizontalAlignment = HorizontalAlignment.Center;
+            _preview.Margin = new Thickness(0, 14, 0, 6);
+            _preview.Foreground = new SolidColorBrush(Color.Parse("#EA580C"));
+            _tip.Text = "支持 Ctrl / Shift / Alt / Win 组合；Esc 取消";
+            _tip.FontSize = 12;
+            _tip.TextWrapping = TextWrapping.Wrap;
+            _tip.TextAlignment = TextAlignment.Center;
+            _tip.HorizontalAlignment = HorizontalAlignment.Center;
+            _tip.Foreground = new SolidColorBrush(Color.Parse("#66756D"));
+
+            var panel = new StackPanel
+            {
+                Margin = new Thickness(20, 18),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            panel.Children.Add(title);
+            panel.Children.Add(_preview);
+            panel.Children.Add(_tip);
+            Content = panel;
+
+            KeyDown += OnKeyDown;
+            Closed += (_, _) =>
+            {
+                if (!_finished)
+                {
+                    _finished = true;
+                    Cancelled?.Invoke();
+                }
+            };
+        }
+
+        private void OnKeyDown(object? sender, KeyEventArgs e)
+        {
+            if (_finished)
+            {
+                return;
+            }
+            e.Handled = true;
+            if (e.Key == Key.Escape)
+            {
+                _finished = true;
+                Close();
+                Cancelled?.Invoke();
+                return;
+            }
+            var modifiers = ModifierNames(e.KeyModifiers);
+            var name = CaptureKeyName(e.Key);
+            if (name == null)
+            {
+                // 修饰键或未支持的键：仅更新预览。
+                _preview.Text = modifiers.Count > 0 ? string.Join(" + ", modifiers) + " + …" : "…";
+                return;
+            }
+
+            var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+            var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+            var win = e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+            if (name.Length == 1 && !ctrl && !alt && !win)
+            {
+                // 与录制端一致：普通字符不单独作为快捷键，引导使用文本节点。
+                _preview.Text = string.Join(" + ", modifiers.Concat(new[] { name }));
+                _tip.Text = "普通字符建议用文本节点；请配合 Ctrl/Alt/Win，或改用功能键。";
+                return;
+            }
+
+            var keys = modifiers.Concat(new[] { name }).ToArray();
+            _finished = true;
+            Close();
+            Confirmed?.Invoke(keys);
+        }
+
+        private static List<string> ModifierNames(KeyModifiers modifiers)
+        {
+            var list = new List<string>();
+            if (modifiers.HasFlag(KeyModifiers.Control)) list.Add("ctrl");
+            if (modifiers.HasFlag(KeyModifiers.Alt)) list.Add("alt");
+            if (modifiers.HasFlag(KeyModifiers.Shift)) list.Add("shift");
+            if (modifiers.HasFlag(KeyModifiers.Meta)) list.Add("win");
+            return list;
+        }
+
+        /// <summary>Avalonia 按键 → 与录制端 VkName / 执行端 NamedKeys 一致的键名。</summary>
+        private static string? CaptureKeyName(Key key)
+        {
+            var k = (int)key;
+            if (k >= (int)Key.A && k <= (int)Key.Z)
+            {
+                return key.ToString().ToLowerInvariant();
+            }
+            if (k >= (int)Key.D0 && k <= (int)Key.D9)
+            {
+                return ((char)('0' + k - (int)Key.D0)).ToString();
+            }
+            if (k >= (int)Key.NumPad0 && k <= (int)Key.NumPad9)
+            {
+                return "vk_0x" + (0x60 + k - (int)Key.NumPad0).ToString("X2");
+            }
+            if (k >= (int)Key.F1 && k <= (int)Key.F12)
+            {
+                return key.ToString().ToLowerInvariant();
+            }
+            return key switch
+            {
+                Key.Enter => "enter",
+                Key.Tab => "tab",
+                Key.Space => "space",
+                Key.Back => "backspace",
+                Key.Delete => "delete",
+                Key.Insert => "insert",
+                Key.Left => "left",
+                Key.Up => "up",
+                Key.Right => "right",
+                Key.Down => "down",
+                Key.Home => "home",
+                Key.End => "end",
+                Key.PageUp => "pageup",
+                Key.PageDown => "pagedown",
+                Key.OemMinus => "-",
+                Key.OemPlus => "=",
+                Key.OemComma => ",",
+                Key.OemPeriod => ".",
+                Key.OemQuestion => "/",
+                Key.OemSemicolon => ";",
+                Key.OemQuotes => "'",
+                Key.OemOpenBrackets => "[",
+                Key.OemCloseBrackets => "]",
+                Key.OemPipe => "\\",
+                Key.OemTilde => "`",
+                _ => null
+            };
+        }
     }
 }

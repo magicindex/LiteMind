@@ -1,5 +1,5 @@
 appname=litemind
-version=0.1.8
+version=0.1.9
 display_name=弱机智能 LiteMind
 desc=录制与回放键鼠操作，支持节点编辑、弹窗定位和多终端下发。
 source=thirdparty
