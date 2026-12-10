@@ -282,14 +282,27 @@
                              FontSize="12"
                              Foreground="#3E4E46" />
 
-                    <CheckBox x:Name="HomeBeforeRecordBox"
-                              Grid.Row="3"
-                              Content="录制前鼠标归零（首张卡片为鼠标归零）"
-                              ToolTip.Tip="勾选后，每次开始录制的第一张卡片为鼠标归零，之后再按操作顺序录制"
-                              Margin="0,12,0,0"
-                              FontSize="12"
-                              Foreground="#66756D"
-                              IsChecked="False" />
+                    <StackPanel Grid.Row="3" Margin="0,12,0,0" Orientation="Horizontal" Spacing="8">
+                        <CheckBox x:Name="HomeBeforeRecordBox"
+                                  Content="录制前鼠标归零"
+                                  ToolTip.Tip="勾选后，每次开始录制的第一张卡片为鼠标归零，之后再按操作顺序录制"
+                                  FontSize="12"
+                                  Foreground="#66756D"
+                                  IsChecked="False" />
+                        <CheckBox x:Name="FindImagePositioningBox"
+                                  Content="找图定位"
+                                  ToolTip.Tip="不勾选=高精度定位，严格按录制/校准坐标点击；勾选=找图定位，用录制参考模板在目标附近搜索真实按钮位置校正偏移，可应对窗口位移与缩放变化"
+                                  FontSize="12"
+                                  Foreground="#66756D"
+                                  Click="OnFindImagePositioningClick" />
+                        <CheckBox x:Name="AutoAcceptBox"
+                                  Content="自动接受任务"
+                                  ToolTip.Tip="勾选后，收到服务器下发的任务将倒计时 10 秒自动开始执行；倒计时内可在弹窗点「忽略」或按 Esc 取消。默认关闭。"
+                                  FontSize="12"
+                                  Foreground="#66756D"
+                                  Margin="16,0,0,0"
+                                  Click="OnAutoAcceptClick" />
+                    </StackPanel>
                 </Grid>
             </Border>
 
@@ -371,10 +384,7 @@
             </Border>
         </Grid>
 
-        <StackPanel Grid.Row="3" Margin="0,14,0,0" Spacing="2">
-            <TextBlock Text="点击节点优先按窗口匹配，找不到窗口时回退绝对坐标 · 录制中可拖动右下角提示窗，按 Esc 或点击圆形按钮停止"
-                       FontSize="12"
-                       Foreground="#849389" />
+        <StackPanel Grid.Row="3" Margin="0,14,0,0">
             <TextBlock x:Name="VersionText" FontSize="11" Foreground="#A0ADA5" />
         </StackPanel>
         </Grid>

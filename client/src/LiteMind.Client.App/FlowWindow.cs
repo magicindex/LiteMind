@@ -80,6 +80,9 @@ public sealed class FlowWindow : Window
         // 底部工具条：图标按钮 + 悬浮提示，整合成一排。
         var run = MakeIconButton("M8,5 L19,12 L8,19 Z", "执行当前选中的动作（仅验证这一步）", "#FFFFFF", primary: true);
         run.Click += async (_, _) => await ExecuteSelectedAsync();
+        // 步进：竖杠 + 播放三角，执行当前卡片后自动跳到下一张，便于逐步验证、随时修正。
+        var step = MakeIconButton("M5,4 L5,20 M8,5 L19,12 L8,19 Z", "步进：执行当前卡片后跳到下一张，逐步验证并随时修正", "#FFFFFF", primary: true);
+        step.Click += async (_, _) => await StepForwardAsync();
         var pickAbsolute = MakeIconButton("M12,3 A9,9 0 1 0 12,21 A9,9 0 1 0 12,3 M12,7 V17 M7,12 H17", "拾取坐标：记录屏幕上的固定像素位置，窗口移动后位置不变", "#14201A");
         pickAbsolute.Click += (_, _) => PickPoint(false);
         var save = MakeIconButton("M5,4 H16 L19,7 V20 H5 Z M8,4 V9 H15 V4 M8,20 V14 H16 V20", "保存当前流程（在线存服务器 / 单机存本地项目库）", "#14201A");
@@ -129,6 +132,7 @@ public sealed class FlowWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
         row.Children.Add(run);
+        row.Children.Add(step);
         row.Children.Add(pickAbsolute);
         row.Children.Add(save);
         row.Children.Add(separator);
@@ -363,6 +367,88 @@ public sealed class FlowWindow : Window
         {
             _running = false;
         }
+    }
+
+    /// <summary>
+    /// 步进执行：先执行当前选中的卡片，执行完成后自动选中下一张启用的卡片，
+    /// 方便逐张验证、随时用「拾取坐标」修正后再点步进继续。没有选中时从第一张启用卡片开始。
+    /// </summary>
+    private async Task StepForwardAsync()
+    {
+        if (_running)
+        {
+            SetStatus("正在执行，请稍候。");
+            return;
+        }
+        if (_project.Steps.Count == 0)
+        {
+            SetStatus("项目还没有卡片。");
+            return;
+        }
+        // 未选中或当前卡片已禁用时，落到第一张启用的卡片。
+        if (_selected < 0 || _selected >= _project.Steps.Count || !_project.Steps[_selected].Enabled)
+        {
+            _selected = NextEnabledIndex(0) ?? -1;
+            if (_selected < 0)
+            {
+                SetStatus("没有可执行的启用卡片。");
+                return;
+            }
+            RenderBlocks();
+        }
+
+        var step = _project.Steps[_selected];
+        var single = new ProjectDoc
+        {
+            Id = _project.Id,
+            Name = _project.Name,
+            Steps = new List<StepDoc> { step }
+        };
+        var executedIndex = _selected;
+
+        _running = true;
+        SetStatus($"步进执行 #{executedIndex + 1} {StepTypeLabel(step)}…");
+        try
+        {
+            await _runOnce(single);
+            // 执行成功后跳到下一张启用的卡片，便于继续验证或随时修正。
+            var next = NextEnabledIndex(executedIndex + 1);
+            if (next != null)
+            {
+                _selected = next.Value;
+                RenderBlocks();
+                SetStatus($"#{executedIndex + 1} 执行完成，已跳到 #{next.Value + 1} {StepTypeLabel(_project.Steps[next.Value])}，可修正后再次点步进继续。");
+            }
+            else
+            {
+                SetStatus($"#{executedIndex + 1} 执行完成（已是最后一张启用卡片），可修正后从任意卡片继续步进。");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("步进执行已停止。");
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"步进执行 #{executedIndex + 1} 失败：" + ex.Message);
+        }
+        finally
+        {
+            _running = false;
+        }
+    }
+
+    /// <summary>从 start 开始（含）向下查找第一张启用的卡片索引，找不到返回 null。</summary>
+    private int? NextEnabledIndex(int start)
+    {
+        for (var i = Math.Max(0, start); i < _project.Steps.Count; i++)
+        {
+            if (_project.Steps[i].Enabled)
+            {
+                return i;
+            }
+        }
+        return null;
     }
 
     /// <summary>一键把所有卡片的延时执行时间统一为指定秒数。</summary>

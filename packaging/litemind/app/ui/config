@@ -1,12 +1,12 @@
 {
   ".url": {
-    "litemind.main": {
+    "cyberzero.litemind.main": {
       "title": "弱机智能 LiteMind",
       "icon": "images/icon_{0}.png",
       "type": "iframe",
-      "gatewayPrefix": "/app/litemind",
+      "gatewayPrefix": "/app/cyberzero.litemind",
       "gatewaySocket": "app.sock",
-      "url": "/app/litemind",
+      "url": "/app/cyberzero.litemind",
       "allUsers": false,
       "control": {
         "accessPerm": "readonly"

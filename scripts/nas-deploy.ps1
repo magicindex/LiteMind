@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$SkipUpload,
     [switch]$Reinstall
 )
@@ -13,6 +13,8 @@ $password = '***REMOVED-CREDENTIAL***'
 $secure = ConvertTo-SecureString $password -AsPlainText -Force
 $cred = New-Object System.Management.Automation.PSCredential($userName, $secure)
 
+# 飞牛注册包名（创建后不可修改），fpk 内 appname 必须与此一致。
+$appName = 'cyberzero.litemind'
 $localDir = 'd:\弱机智能\LiteMind\packaging\litemind'
 $remoteRoot = '/tmp/litemind-pack'
 
@@ -31,7 +33,6 @@ try {
     if (-not $SkipUpload) {
         $sftp = New-SFTPSession -ComputerName $hostName -Port $port -Credential $cred -AcceptKey
         try {
-            $items = Get-ChildItem -Force $localDir
             function Send-Dir([string]$local, [string]$remote) {
                 Invoke-Remote "mkdir -p '$remote'" | Out-Null
                 Get-ChildItem -Force $local | ForEach-Object {
@@ -62,28 +63,31 @@ try {
         $reinstallCmd = @"
 BK=/tmp/litemind-data-backup
 rm -rf "`$BK" && mkdir -p "`$BK"
-printf '%s\n' '$password' | sudo -S -p '' appcenter-cli stop litemind >/dev/null 2>&1
-printf '%s\n' '$password' | sudo -S -p '' cp -a /vol1/@appdata/litemind "`$BK/appdata" 2>/dev/null
-printf '%s\n' '$password' | sudo -S -p '' cp -a /vol1/@appconf/litemind "`$BK/appconf" 2>/dev/null
+printf '%s\n' '$password' | sudo -S -p '' appcenter-cli stop $appName >/dev/null 2>&1
+# 用 tar 整目录备份，避免 cp 递归嵌套
+printf '%s\n' '$password' | sudo -S -p '' tar czf "`$BK/appdata.tar.gz" -C /vol1/@appdata $appName 2>/dev/null || true
+printf '%s\n' '$password' | sudo -S -p '' tar czf "`$BK/appconf.tar.gz" -C /vol1/@appconf $appName 2>/dev/null || true
 printf '%s\n' '$password' | sudo -S -p '' appcenter-cli install-local -d '$remoteRoot' 2>&1 | tail -n 3
-if [ ! -d /var/apps/litemind ]; then
+if [ ! -d /var/apps/$appName ]; then
   printf '%s\n' '$password' | sudo -S -p '' appcenter-cli install-fpk '$fpk' 2>&1 | tail -n 3
 fi
-printf '%s\n' '$password' | sudo -S -p '' mkdir -p /vol1/@appdata/litemind /vol1/@appconf/litemind
-printf '%s\n' '$password' | sudo -S -p '' cp -a "`$BK/appdata/." /vol1/@appdata/litemind/ 2>/dev/null
-printf '%s\n' '$password' | sudo -S -p '' cp -a "`$BK/appconf/." /vol1/@appconf/litemind/ 2>/dev/null
-printf '%s\n' '$password' | sudo -S -p '' chown -R litemind:litemind /vol1/@appdata/litemind /vol1/@appconf/litemind
-printf '%s\n' '$password' | sudo -S -p '' appcenter-cli stop litemind >/dev/null 2>&1
-printf '%s\n' '$password' | sudo -S -p '' appcenter-cli start litemind 2>&1 | tail -n 3
+# 清掉 install 新建的空数据目录，再从备份解包恢复（不嵌套）
+printf '%s\n' '$password' | sudo -S -p '' rm -rf /vol1/@appdata/$appName /vol1/@appconf/$appName
+printf '%s\n' '$password' | sudo -S -p '' tar xzf "`$BK/appdata.tar.gz" -C /vol1/@appdata 2>/dev/null || true
+printf '%s\n' '$password' | sudo -S -p '' tar xzf "`$BK/appconf.tar.gz" -C /vol1/@appconf 2>/dev/null || true
+printf '%s\n' '$password' | sudo -S -p '' mkdir -p /vol1/@appdata/$appName /vol1/@appconf/$appName
+printf '%s\n' '$password' | sudo -S -p '' chown -R ${appName}:${appName} /vol1/@appdata/$appName /vol1/@appconf/$appName
+printf '%s\n' '$password' | sudo -S -p '' appcenter-cli stop $appName >/dev/null 2>&1
+printf '%s\n' '$password' | sudo -S -p '' appcenter-cli start $appName 2>&1 | tail -n 3
 "@
         Invoke-Remote $reinstallCmd
     } else {
         $installCmd = @"
-if [ -d /var/apps/litemind ]; then
-  printf '%s\n' '$password' | sudo -S -p '' appcenter-cli stop litemind >/dev/null 2>&1
-  printf '%s\n' '$password' | sudo -S -p '' cp -f '$remoteRoot/app/litemind-server' /var/apps/litemind/target/litemind-server
-  printf '%s\n' '$password' | sudo -S -p '' cp -rf '$remoteRoot/app/ui/.' /var/apps/litemind/target/ui/
-  printf '%s\n' '$password' | sudo -S -p '' appcenter-cli start litemind 2>&1
+if [ -d /var/apps/$appName ]; then
+  printf '%s\n' '$password' | sudo -S -p '' appcenter-cli stop $appName >/dev/null 2>&1
+  printf '%s\n' '$password' | sudo -S -p '' cp -f '$remoteRoot/app/litemind-server' /var/apps/$appName/target/litemind-server
+  printf '%s\n' '$password' | sudo -S -p '' cp -rf '$remoteRoot/app/ui/.' /var/apps/$appName/target/ui/
+  printf '%s\n' '$password' | sudo -S -p '' appcenter-cli start $appName 2>&1
 else
   printf '%s\n' '$password' | sudo -S -p '' appcenter-cli install-fpk '$fpk' 2>&1
 fi
@@ -92,7 +96,7 @@ fi
     }
 
     Write-Host '--- status ---'
-    Invoke-Remote "printf '%s\n' '$password' | sudo -S -p '' appcenter-cli status litemind 2>&1"
+    Invoke-Remote "printf '%s\n' '$password' | sudo -S -p '' appcenter-cli status $appName 2>&1"
 
     Write-Host '--- download fpk ---'
     $dist = 'd:\弱机智能\LiteMind\dist'

@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     private readonly ClientSettings _settings;
 
     private ServerClient? _server;
+    private ExecutionReporter? _executionReporter;
     private List<ProjectDoc> _projects = new();
     private List<StepDoc> _lastRecording = new();
     private CancellationTokenSource? _runCts;
@@ -97,6 +98,8 @@ public partial class MainWindow : Window
 
         Opened += OnOpened;
         AutoStartBox.IsChecked = AutoStart.IsEnabled();
+        FindImagePositioningBox.IsChecked = _settings.FindImagePositioning;
+        AutoAcceptBox.IsChecked = _settings.AutoAcceptTasks;
         Closing += OnClosing;
     }
 
@@ -618,6 +621,24 @@ public partial class MainWindow : Window
         AppendLog(enabled ? "已开启开机自启（后台启动到托盘）。" : "已关闭开机自启。");
     }
 
+    private void OnFindImagePositioningClick(object? sender, RoutedEventArgs e)
+    {
+        _settings.FindImagePositioning = FindImagePositioningBox.IsChecked == true;
+        SettingsStore.Save(_settings);
+        AppendLog(_settings.FindImagePositioning
+            ? "已开启找图定位：点击/拖动前用参考模板校正落点（手动校准过的节点仍按精确坐标执行）。"
+            : "已切换为高精度定位：严格按录制/校准坐标点击，不做找图校正。");
+    }
+
+    private void OnAutoAcceptClick(object? sender, RoutedEventArgs e)
+    {
+        _settings.AutoAcceptTasks = AutoAcceptBox.IsChecked == true;
+        SettingsStore.Save(_settings);
+        AppendLog(_settings.AutoAcceptTasks
+            ? "已开启自动接受任务：收到远程任务后倒计时 10 秒自动执行（弹窗内可点「忽略」或按 Esc 取消）。"
+            : "已关闭自动接受任务：收到远程任务需手动确认。");
+    }
+
     /// <summary>缩放到屏幕右下角的 mini 模式。</summary>
     private void OnMiniClick(object? sender, RoutedEventArgs e)
     {
@@ -923,7 +944,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        var prompt = new AssignmentPromptWindow(assignment.ProjectName, assignment.Loops);
+        if (_settings.AutoAcceptTasks)
+        {
+            AppendLog($"收到远程任务「{assignment.ProjectName}」，循环 {assignment.Loops} 次，将在 10 秒后自动执行（可在弹窗点「忽略」或按 Esc 取消）。");
+        }
+        var prompt = new AssignmentPromptWindow(assignment.ProjectName, assignment.Loops, _settings.AutoAcceptTasks ? 10 : null);
         prompt.Accepted += () => _ = AcceptAssignmentAsync(assignment);
         prompt.Declined += () => _ = DeclineAssignmentAsync(assignment);
         prompt.Closed += (_, _) => Interlocked.Exchange(ref _promptOpen, 0);
@@ -940,19 +965,42 @@ public partial class MainWindow : Window
         try
         {
             await server.AckAssignmentAsync(assignment.Id, "accepted", CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            AppendLog("接受远程任务失败：" + ex.Message);
+            return;
+        }
+
+        try
+        {
             AppendLog($"已接受远程任务「{assignment.ProjectName}」，循环 {assignment.Loops} 次。");
             var project = await server.GetProjectAsync(assignment.ProjectId, CancellationToken.None);
-            await RunProjectAsync(project, Math.Max(1, assignment.Loops));
-            await server.AckAssignmentAsync(assignment.Id, "done", CancellationToken.None);
+            await RunProjectAsync(project, Math.Max(1, assignment.Loops), assignment.Id);
+            await AckRemoteResultAsync(server, assignment.Id, "done");
             AppendLog("远程任务执行完成。");
         }
         catch (OperationCanceledException)
         {
+            await AckRemoteResultAsync(server, assignment.Id, "canceled");
             AppendLog("远程任务已停止。");
         }
         catch (Exception ex)
         {
+            await AckRemoteResultAsync(server, assignment.Id, "failed");
             AppendLog("远程任务执行失败：" + ex.Message);
+        }
+    }
+
+    private async Task AckRemoteResultAsync(ServerClient server, string assignmentId, string status)
+    {
+        try
+        {
+            await server.AckAssignmentAsync(assignmentId, status, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"远程任务状态回传失败（{status}）：" + ex.Message);
         }
     }
 
@@ -972,13 +1020,25 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task RunProjectAsync(ProjectDoc project, int loops)
+    private async Task RunProjectAsync(ProjectDoc project, int loops, string? assignmentId = null, string? source = null)
     {
         if (_runCts != null)
         {
             throw new InvalidOperationException("已有任务在执行");
         }
         loops = Math.Max(1, loops);
+        // 来源：显式传入优先（如积木流程页调试=debug）；否则远程任务=remote(自动执行)，其余=manual(手动执行)。
+        var effectiveSource = source ?? (assignmentId == null ? "manual" : "remote");
+        var reporter = _server == null
+            ? null
+            : new ExecutionReporter(_server, project.Id, assignmentId, effectiveSource, loops);
+        _executionReporter = reporter;
+        if (reporter != null)
+        {
+            reporter.Diagnostic += AppendLocalLog;
+        }
+        var executionStatus = "completed";
+        string? executionError = null;
         _runTotalLoops = loops;
         _runCurrentLoop = 0;
         _currentStepName = "";
@@ -1003,7 +1063,8 @@ public partial class MainWindow : Window
                     _currentStepName = step.Name ?? "";
                     Dispatcher.UIThread.Post(UpdateExecutionMiniText);
                 },
-                matcher: _matcher);
+                matcher: _matcher,
+                findImagePositioning: _settings.FindImagePositioning);
             for (var i = 0; i < loops; i++)
             {
                 _runCurrentLoop = i + 1;
@@ -1015,6 +1076,17 @@ public partial class MainWindow : Window
                 await executor.RunAsync(project, _runCts.Token);
             }
             SetStatusText(_server == null ? "单机模式 · 空闲" : "已连接 · 空闲");
+        }
+        catch (OperationCanceledException)
+        {
+            executionStatus = "canceled";
+            throw;
+        }
+        catch (Exception ex)
+        {
+            executionStatus = "failed";
+            executionError = ex.Message;
+            throw;
         }
         finally
         {
@@ -1031,6 +1103,20 @@ public partial class MainWindow : Window
                 _miniByExecution = false;
                 ExitMiniMode();
                 SetStatusText(StatusText.Text ?? (_server == null ? "单机模式 · 空闲" : "已连接 · 空闲"));
+            }
+            _executionReporter = null;
+            if (reporter != null)
+            {
+                try
+                {
+                    await reporter.FinishAsync(executionStatus, executionError);
+                }
+                catch (Exception ex)
+                {
+                    AppendLocalLog("执行记录收尾失败：" + ex.Message);
+                }
+                reporter.Diagnostic -= AppendLocalLog;
+                reporter.Dispose();
             }
         }
     }
@@ -1208,7 +1294,8 @@ public partial class MainWindow : Window
             {
                 project = await _server.GetProjectAsync(_projects[index].Id, CancellationToken.None);
             }
-            var window = new FlowWindow(project, _server, p => RunProjectAsync(p, 1), AppendLog, _hooks, saveLocal, reloadLocal);
+            // 积木流程页的执行（执行当前卡片 / 步进）归为调试执行日志，便于与手动、自动执行区分排查。
+            var window = new FlowWindow(project, _server, p => RunProjectAsync(p, 1, source: "debug"), AppendLog, _hooks, saveLocal, reloadLocal);
             // 打开积木流程时，主窗口收起为右下角 mini 胶囊；积木窗口关闭后自动恢复。
             _miniByFlow = EnterMiniMode();
             window.Closed += (_, _) =>
@@ -1242,9 +1329,15 @@ public partial class MainWindow : Window
 
     private void AppendLog(string message)
     {
+        _executionReporter?.Log(message);
+        AppendLocalLog(message);
+    }
+
+    private void AppendLocalLog(string message)
+    {
         if (!Dispatcher.UIThread.CheckAccess())
         {
-            Dispatcher.UIThread.Post(() => AppendLog(message));
+            Dispatcher.UIThread.Post(() => AppendLocalLog(message));
             return;
         }
         var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
@@ -1252,7 +1345,7 @@ public partial class MainWindow : Window
         LogBox.CaretIndex = LogBox.Text?.Length ?? 0;
     }
 
-    private void OnClosing(object? sender, WindowClosingEventArgs e)
+    private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
         if (!_exiting)
         {
@@ -1262,6 +1355,18 @@ public partial class MainWindow : Window
         }
 
         _runCts?.Cancel();
+        var reporter = _executionReporter;
+        if (reporter != null)
+        {
+            try
+            {
+                await reporter.FinishAsync("canceled", "客户端退出");
+            }
+            catch
+            {
+                // 退出不被日志上传阻塞；RunProjectAsync 的 finally 仍会完成本地清理。
+            }
+        }
         _heartbeatTimer?.Dispose();
         _assignmentTimer?.Dispose();
         _hooks.Dispose();

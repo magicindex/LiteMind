@@ -11,6 +11,7 @@ public sealed class StepExecutor
     private readonly Action<string> _log;
     private readonly Action<StepDoc>? _onStep;
     private readonly IScreenMatcher? _matcher;
+    private readonly bool _findImagePositioning;
 
     public StepExecutor(
         IInputBackend input,
@@ -19,7 +20,8 @@ public sealed class StepExecutor
         Func<string, string?> snippet,
         Action<string> log,
         Action<StepDoc>? onStep = null,
-        IScreenMatcher? matcher = null)
+        IScreenMatcher? matcher = null,
+        bool findImagePositioning = false)
     {
         _input = input;
         _windows = windows;
@@ -28,6 +30,7 @@ public sealed class StepExecutor
         _log = log;
         _onStep = onStep;
         _matcher = matcher;
+        _findImagePositioning = findImagePositioning;
     }
 
     public async Task RunAsync(ProjectDoc project, CancellationToken ct)
@@ -245,9 +248,17 @@ public sealed class StepExecutor
         }
     }
 
-    /// <summary>手动校准过坐标的节点会关闭找图校正，只有开启时才允许按模板微调落点。</summary>
-    private static bool FindImageEnabled(StepDoc step)
+    /// <summary>
+    /// 找图校正是否生效：先看全局总开关（关闭=高精度定位，直接 false）；
+    /// 总开关开启时，再看每节点的 findImage 标记——手动校准过坐标的节点会被置为 false，
+    /// 保证其按精确坐标执行，其余节点默认允许按模板微调落点。
+    /// </summary>
+    private bool FindImageEnabled(StepDoc step)
     {
+        if (!_findImagePositioning)
+        {
+            return false;
+        }
         if (step.Params == null || !step.Params.TryGetValue("findImage", out var value))
         {
             return true;
@@ -363,7 +374,18 @@ public sealed class StepExecutor
             var found = _windows.Find(new WindowQuery(window.TitleRegex, window.ClassName, window.Process));
             if (found != null)
             {
-                return (found.Left + offset.Dx, found.Top + offset.Dy);
+                var resolvedX = found.Left + offset.Dx;
+                var resolvedY = found.Top + offset.Dy;
+                // 录制时识别到的右上角关闭按钮按右边界定位，避免窗口变宽后点击旧位置。
+                var anchor = GetString(step.Params, "anchor", "");
+                var rightOffset = GetInt(step.Params, "rightOffset", -1);
+                var topOffset = GetInt(step.Params, "topOffset", -1);
+                if (anchor == "top-right" && rightOffset >= 0 && topOffset >= 0)
+                {
+                    resolvedX = found.Left + found.Width - rightOffset;
+                    resolvedY = found.Top + topOffset;
+                }
+                return (resolvedX, resolvedY);
             }
             if (string.Equals(locator.Mode, "window", StringComparison.OrdinalIgnoreCase))
             {

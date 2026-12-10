@@ -18,6 +18,15 @@ public sealed class ClientSettings
     /// <summary>是否进入单机模式：为 true 时启动不连接服务器，项目全部走本地项目库，
     /// 可独立录制/保存/手工执行选中项目。点“连接服务器”会重置为 false。</summary>
     public bool OfflineMode { get; set; } = false;
+
+    /// <summary>定位模式总开关：默认 false = 高精度定位，严格按录制/校准坐标点击，不做找图校正；
+    /// 为 true 时开启找图定位，点击/拖动前用录制参考模板在目标附近搜索真实按钮位置校正落点。
+    /// 注意：手动校准过坐标的节点（findImage=false）即使总开关开启也仍按精确坐标执行。</summary>
+    public bool FindImagePositioning { get; set; } = false;
+
+    /// <summary>自动接受远程任务：默认 false = 收到服务器下发任务时弹窗等待手动确认；
+    /// 为 true 时弹窗显示 10 秒倒计时，倒计时结束自动按服务器项目数据开始执行，倒计时内可点「忽略」或按 Esc 取消。</summary>
+    public bool AutoAcceptTasks { get; set; } = false;
 }
 
 public static class SettingsStore

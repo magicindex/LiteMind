@@ -23,13 +23,13 @@ import (
 )
 
 const (
-	appVersion   = "0.1.9"
+	appVersion   = "0.1.10"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"
 )
 
-const gatewayPrefix = "/app/litemind"
+const gatewayPrefix = "/app/cyberzero.litemind"
 
 type gatewayContextKey struct{}
 
@@ -192,19 +192,24 @@ func (s *Store) register(req registerRequest, ip string) (*Client, error) {
 	return c, nil
 }
 
-func (s *Store) heartbeat(token, ip string) bool {
+// heartbeat 更新客户端最后心跳时间。返回找到的客户端，以及本次心跳是否为
+// “离线→在线”的状态翻转（此前 LastSeen 为零或距上次心跳超过 90 秒），供上层写日志。
+func (s *Store) heartbeat(token, ip string) (*Client, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	now := time.Now()
 	for _, c := range s.state.Clients {
 		if subtle.ConstantTimeCompare([]byte(c.Token), []byte(token)) == 1 {
-			c.LastSeen = time.Now()
+			prev := c.LastSeen
+			c.LastSeen = now
 			c.LastIP = ip
 			_ = s.saveLocked()
-			return true
+			fresh := prev.IsZero() || now.Sub(prev) > 90*time.Second
+			return c, fresh
 		}
 	}
-	return false
+	return nil, false
 }
 
 func (s *Store) clientByToken(token string) (*Client, bool) {
@@ -493,7 +498,7 @@ func (s *Store) ackAssignment(clientID, id, status string) bool {
 				return false
 			}
 		} else if a.Status == "accepted" {
-			if status != "done" {
+			if status != "done" && status != "failed" && status != "canceled" {
 				return false
 			}
 		} else {
@@ -562,14 +567,19 @@ type sessionInfo struct {
 }
 
 type App struct {
-	store     *Store
-	password  string
-	mu        sync.Mutex
-	sessions  map[string]sessionInfo
-	bindPath  string
-	bindings  map[string]fnosBinding
-	usersPath string
-	users     map[string]*User
+	store      *Store
+	executions *executionStore
+	logs       *logStore
+	password   string
+	mu         sync.Mutex
+	sessions   map[string]sessionInfo
+	bindPath   string
+	bindings   map[string]fnosBinding
+	usersPath  string
+	users      map[string]*User
+
+	presenceMu      sync.Mutex
+	offlineNotified map[string]bool
 }
 
 func (a *App) sessionOf(r *http.Request) (sessionInfo, bool) {
@@ -1077,6 +1087,7 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	a.onClientOnline(c)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"clientId": c.ID,
 		"token":    c.Token,
@@ -1090,9 +1101,13 @@ func (a *App) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "缺少 X-Client-Token"})
 		return
 	}
-	if !a.store.heartbeat(token, clientIP(r)) {
+	c, fresh := a.store.heartbeat(token, clientIP(r))
+	if c == nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "token 无效"})
 		return
+	}
+	if fresh {
+		a.onClientOnline(c)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "time": time.Now()})
 }
@@ -1158,7 +1173,8 @@ func (a *App) handleClientCreateProject(w http.ResponseWriter, r *http.Request) 
 
 func (a *App) handleSendProject(w http.ResponseWriter, r *http.Request) {
 	// 只能发送自己可见的项目（管理员可发全部）。
-	if _, ok := a.store.projectFor(r.PathValue("id"), a.currentUsername(r), a.isAdmin(r)); !ok {
+	p, ok := a.store.projectFor(r.PathValue("id"), a.currentUsername(r), a.isAdmin(r))
+	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "项目不存在"})
 		return
 	}
@@ -1186,6 +1202,7 @@ func (a *App) handleSendProject(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
+	a.logSystem("info", fmt.Sprintf("向 %d 个客户端派发任务：%s（循环 %d 次）", sent, p.Name, loops))
 	writeJSON(w, http.StatusOK, map[string]any{"sent": sent})
 }
 
@@ -1207,8 +1224,8 @@ func (a *App) handleClientAckAssignment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	status := strings.ToLower(strings.TrimSpace(req.Status))
-	if status != "accepted" && status != "declined" && status != "done" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "status 只能为 accepted/declined/done"})
+	if status != "accepted" && status != "declined" && status != "done" && status != "failed" && status != "canceled" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "status 只能为 accepted/declined/done/failed/canceled"})
 		return
 	}
 	client, ok := a.store.clientByToken(r.Header.Get("X-Client-Token"))
@@ -1596,6 +1613,58 @@ func loadUsers(dataDir, adminPassword, adminUsername string) (map[string]*User, 
 	return users, path
 }
 
+func (a *App) logSystem(level, message string) {
+	if a.logs == nil {
+		return
+	}
+	a.logs.Append(level, "system", "系统", message, "", "")
+}
+
+func (a *App) logClientEvent(level string, c *Client, message string) {
+	if a.logs == nil || c == nil {
+		return
+	}
+	a.logs.Append(level, "client", c.Name, message, c.ID, c.Name)
+}
+
+// onClientOnline 记录客户端上线（注册或心跳恢复），并清除其离线标记。
+func (a *App) onClientOnline(c *Client) {
+	if c == nil {
+		return
+	}
+	a.logClientEvent("info", c, fmt.Sprintf("客户端上线（IP %s，版本 %s）", c.LastIP, fallback(c.Version, "-")))
+	a.presenceMu.Lock()
+	delete(a.offlineNotified, c.ID)
+	a.presenceMu.Unlock()
+}
+
+// runPresenceSweeper 定期检测长时间无心跳的客户端并记录离线日志。
+func (a *App) runPresenceSweeper() {
+	ticker := time.NewTicker(60 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		a.checkOfflineClients()
+	}
+}
+
+func (a *App) checkOfflineClients() {
+	now := time.Now()
+	for _, c := range a.store.clients() {
+		if now.Sub(c.LastSeen) <= 120*time.Second {
+			continue
+		}
+		a.presenceMu.Lock()
+		already := a.offlineNotified[c.ID]
+		if !already {
+			a.offlineNotified[c.ID] = true
+		}
+		a.presenceMu.Unlock()
+		if !already {
+			a.logClientEvent("warn", &Client{ID: c.ID, Name: c.Name, LastIP: c.LastIP}, "客户端离线（超过 120 秒无心跳）")
+		}
+	}
+}
+
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
 	log.SetPrefix("[litemind] ")
@@ -1607,6 +1676,14 @@ func main() {
 	store, err := newStore(dataDir)
 	if err != nil {
 		log.Fatalf("初始化数据目录失败: %v", err)
+	}
+	executions, err := newExecutionStore(dataDir)
+	if err != nil {
+		log.Fatalf("初始化执行记录失败: %v", err)
+	}
+	logs, err := newLogStore(dataDir)
+	if err != nil {
+		log.Fatalf("初始化日志中心失败: %v", err)
 	}
 	password, passPath := loadPassword(confDir, dataDir)
 
@@ -1631,14 +1708,24 @@ func main() {
 
 	users, usersPath := loadUsers(dataDir, password, adminUsername)
 	app := &App{
-		store:     store,
-		password:  password,
-		sessions:  make(map[string]sessionInfo),
-		bindPath:  filepath.Join(dataDir, "fnos-bindings.json"),
-		bindings:  make(map[string]fnosBinding),
-		usersPath: usersPath,
-		users:     users,
+		store:           store,
+		executions:      executions,
+		logs:            logs,
+		password:        password,
+		sessions:        make(map[string]sessionInfo),
+		bindPath:        filepath.Join(dataDir, "fnos-bindings.json"),
+		bindings:        make(map[string]fnosBinding),
+		usersPath:       usersPath,
+		users:           users,
+		offlineNotified: make(map[string]bool),
 	}
+	go executions.runRetentionCleaner()
+	go executions.runStaleSweeper(func() map[string]bool {
+		return app.store.offlineClientIDs(time.Now())
+	})
+	go logs.runRetentionCleaner()
+	go app.runPresenceSweeper()
+	logs.Append("info", "system", "系统", fmt.Sprintf("服务端启动 v%s（数据目录 %s）", appVersion, dataDir), "", "")
 	if b, err := os.ReadFile(app.bindPath); err == nil {
 		if err := json.Unmarshal(b, &app.bindings); err != nil {
 			log.Printf("解析飞牛账号关联失败: %v", err)
@@ -1668,6 +1755,9 @@ func main() {
 	mux.HandleFunc("DELETE /api/client/projects/{id}", app.authClient(app.handleClientDeleteProject))
 	mux.HandleFunc("GET /api/client/assignments", app.authClient(app.handleClientAssignments))
 	mux.HandleFunc("POST /api/client/assignments/{id}/ack", app.authClient(app.handleClientAckAssignment))
+	mux.HandleFunc("PUT /api/client/executions/{id}", app.authClient(app.handleClientStartExecution))
+	mux.HandleFunc("POST /api/client/executions/{id}/logs", app.authClient(app.handleClientExecutionLogs))
+	mux.HandleFunc("POST /api/client/executions/{id}/finish", app.authClient(app.handleClientFinishExecution))
 	mux.HandleFunc("GET /api/clients", app.authAPI(app.handleClients))
 	mux.HandleFunc("GET /api/stats", app.authAPI(app.handleStats))
 	mux.HandleFunc("GET /api/projects", app.authAPI(app.handleListProjects))
@@ -1675,6 +1765,10 @@ func main() {
 	mux.HandleFunc("GET /api/projects/{id}", app.authAPI(app.handleGetProject))
 	mux.HandleFunc("PUT /api/projects/{id}", app.authAPI(app.handleUpdateProject))
 	mux.HandleFunc("POST /api/projects/{id}/send", app.authAPI(app.handleSendProject))
+	mux.HandleFunc("GET /api/executions", app.authAPI(app.handleListExecutions))
+	mux.HandleFunc("GET /api/executions/{id}", app.authAPI(app.handleGetExecution))
+	mux.HandleFunc("POST /api/executions/{id}/cancel", app.authAdmin(app.handleCancelExecution))
+	mux.HandleFunc("GET /api/logs", app.authAPI(app.handleListLogs))
 	mux.HandleFunc("GET /api/me", app.authAPI(app.handleMe))
 	mux.HandleFunc("GET /api/users", app.authAdmin(app.handleListUsers))
 	mux.HandleFunc("POST /api/users", app.authAdmin(app.handleCreateUser))

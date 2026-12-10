@@ -219,12 +219,31 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .binding-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
 .binding-item .meta { display: flex; flex-direction: column; gap: 2px; }
 .binding-item .meta small { color: var(--muted); }
+.execution-filters { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.execution-filters select { min-width: 0; padding: 7px 9px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; }
+.execution-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; color: var(--muted); font-size: 12px; }
+.execution-footer div { display: flex; gap: 8px; }
+.pill.running { color: var(--brand); border-color: color-mix(in srgb, var(--brand) 35%, var(--border)); background: var(--brand-soft); }
+.pill.failed { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.execution-card { width: min(900px, 100%); }
+.execution-detail-meta { margin: 0 0 12px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.execution-error { padding: 9px 11px; border-radius: 8px; color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
+.execution-logs { min-height: 180px; max-height: 48vh; margin: 12px 0; padding: 12px; overflow: auto; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-muted); color: var(--text); font: 12px/1.7 "JetBrains Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 700px) {
   .header-inner { padding: 12px 16px; }
   main { padding: 16px; }
   .stats { grid-template-columns: 1fr; }
+  .execution-filters { grid-template-columns: 1fr 1fr; }
   .brand span { display: none; }
 }
+.logs-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.logs-tab { padding: 6px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.logs-tab.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+.logs-search { padding: 7px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text); font: inherit; min-width: 0; }
+.level-info { color: var(--brand); font-weight: 600; }
+.level-warn { color: #b45309; font-weight: 600; }
+.level-error { color: var(--danger); font-weight: 600; }
+#logsBody td { vertical-align: top; }
 </style>
 </head>
 <body>
@@ -277,13 +296,67 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   <section class="panel">
     <div class="panel-head">
       <h2>项目</h2>
-      <button id="createProject" class="small">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-        新建项目
-      </button>
     </div>
     <div id="projects" class="project-list"></div>
-    <p id="projectsEmpty" class="empty" hidden>还没有项目。</p>
+    <p id="projectsEmpty" class="empty" hidden>还没有项目。请在 Windows 客户端录制后保存，服务器仅支持查看与编辑。</p>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>执行记录 <span id="executionRetention" class="hint">默认保留 30 天</span></h2>
+      <button id="refreshExecutions" class="ghost small">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
+        刷新
+      </button>
+    </div>
+    <div class="execution-filters">
+      <select id="executionStatus" aria-label="执行状态"><option value="">全部状态</option><option value="running">执行中</option><option value="completed">已完成</option><option value="failed">失败</option><option value="canceled">已取消</option></select>
+      <select id="executionSource" aria-label="执行来源"><option value="">全部来源</option><option value="manual">手动执行</option><option value="remote">自动执行</option><option value="debug">调试执行</option></select>
+      <select id="executionClient" aria-label="客户端"><option value="">全部客户端</option></select>
+      <select id="executionProject" aria-label="项目"><option value="">全部项目</option></select>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>开始时间</th><th>项目</th><th>客户端</th><th>来源</th><th>循环</th><th>状态</th><th>耗时</th><th>日志</th><th>操作</th></tr></thead>
+        <tbody id="executionsBody"></tbody>
+      </table>
+    </div>
+    <p id="executionsEmpty" class="empty" hidden>暂无执行记录。</p>
+    <div class="execution-footer">
+      <span id="executionPageInfo">共 0 条</span>
+      <div><button id="executionPrev" class="ghost small">上一页</button><button id="executionNext" class="ghost small">下一页</button></div>
+    </div>
+  </section>
+
+  <section class="panel" id="logsPanel">
+    <div class="panel-head">
+      <h2>日志中心 <span id="logsRetention" class="hint">默认保留 30 天</span></h2>
+      <button id="refreshLogs" class="ghost small" type="button">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
+        刷新
+      </button>
+    </div>
+    <div class="logs-tabs">
+      <button type="button" class="logs-tab active" data-category="">全部</button>
+      <button type="button" class="logs-tab" data-category="system">系统</button>
+      <button type="button" class="logs-tab" data-category="client">客户端</button>
+    </div>
+    <div class="execution-filters">
+      <select id="logsLevel" aria-label="日志级别"><option value="">全部级别</option><option value="info">信息</option><option value="warn">警告</option><option value="error">错误</option></select>
+      <select id="logsClient" aria-label="客户端"><option value="">全部客户端</option></select>
+      <input id="logsSearch" class="logs-search" type="search" placeholder="搜索消息内容…" aria-label="搜索日志">
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width:160px">时间</th><th style="width:72px">级别</th><th style="width:140px">来源</th><th>消息</th></tr></thead>
+        <tbody id="logsBody"></tbody>
+      </table>
+    </div>
+    <p id="logsEmpty" class="empty" hidden>暂无日志。</p>
+    <div class="execution-footer">
+      <span id="logsPageInfo">共 0 条</span>
+      <div><button id="logsPrev" class="ghost small" type="button">上一页</button><button id="logsNext" class="ghost small" type="button">下一页</button></div>
+    </div>
   </section>
 
   <footer class="about-bar">
@@ -311,6 +384,34 @@ button:disabled { opacity: .45; cursor: not-allowed; }
     </div>
   </div>
 
+  <div id="executionModal" class="send-modal" hidden>
+    <div class="about-card execution-card">
+      <h3 id="executionTitle">执行详情</h3>
+      <p id="executionDetailMeta" class="execution-detail-meta"></p>
+      <div id="executionError" class="execution-error" hidden></div>
+      <pre id="executionLogs" class="execution-logs">正在加载日志...</pre>
+      <button id="executionMore" class="ghost small" hidden>加载更多日志</button>
+      <div class="send-actions"><button id="executionClose" class="ghost small">关闭</button></div>
+    </div>
+  </div>
+
+  <div id="projectLogsModal" class="send-modal" hidden>
+    <div class="about-card execution-card">
+      <h3 id="projectLogsTitle">项目执行日志</h3>
+      <div class="logs-tabs" id="projectLogsTabs">
+        <button class="logs-tab active" data-source="">全部</button>
+        <button class="logs-tab" data-source="remote">自动执行</button>
+        <button class="logs-tab" data-source="manual">手动执行</button>
+        <button class="logs-tab" data-source="debug">调试执行</button>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>开始时间</th><th>客户端</th><th>来源</th><th>状态</th><th>耗时</th><th>日志</th><th>操作</th></tr></thead>
+        <tbody id="projectLogsBody"></tbody>
+      </table></div>
+      <p id="projectLogsEmpty" class="empty" hidden>暂无执行记录。</p>
+      <div class="send-actions"><button id="projectLogsClose" class="ghost small">关闭</button></div>
+    </div>
+  </div>
   <div id="aboutModal" class="send-modal" hidden>
     <div class="about-card">
       <h3>软件关于</h3>
@@ -374,7 +475,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 <script>
 const LM_BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const LM_GATEWAY = window.__LM_GATEWAY || null;
-// 按应用前缀解析图标地址，兼容网关 /app/litemind 与直连两种访问方式。
+// 按应用前缀解析图标地址，兼容网关前缀与直连两种访问方式。
 const brandLogo = document.getElementById('brandLogo');
 if (brandLogo) {
   brandLogo.src = LM_BASE + '/icon.png?v=2';
@@ -456,6 +557,7 @@ function renderProjects(projects) {
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4 18-7z"/></svg>
           发送到
         </button>
+        <button class="ghost small" data-logs="${esc(p.id)}" data-logs-name="${esc(p.name)}">日志</button>
       </div>`;
     item.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
@@ -468,6 +570,9 @@ function renderProjects(projects) {
   });
   list.querySelectorAll('[data-send]').forEach((btn) => {
     btn.addEventListener('click', () => openSendModal(btn.dataset.send, btn.dataset.name));
+  });
+  list.querySelectorAll('[data-logs]').forEach((btn) => {
+    btn.addEventListener('click', () => openProjectLogs(btn.dataset.logs, btn.dataset.logsName));
   });
 }
 
@@ -606,6 +711,7 @@ async function refresh() {
     renderClients(clientsRes.clients || []);
     currentClients = clientsRes.clients || [];
     renderProjects(projectsRes.projects || []);
+    syncExecutionFilters(currentClients, projectsRes.projects || []);
     const pill = document.getElementById('serverState');
     pill.textContent = '服务正常';
     pill.className = 'pill online';
@@ -618,16 +724,6 @@ async function refresh() {
 
 function openEditor(id) {
   location.href = LM_BASE + '/editor?id=' + encodeURIComponent(id);
-}
-
-async function createProject() {
-  const name = prompt('项目名称');
-  if (!name || !name.trim()) return;
-  const p = await api('/api/projects', {
-    method: 'POST',
-    body: JSON.stringify({ name: name.trim() })
-  });
-  openEditor(p.id);
 }
 
 document.getElementById('refresh').addEventListener('click', refresh);
@@ -664,7 +760,6 @@ document.getElementById('aboutModal').addEventListener('click', (event) => {
   }
 });
 document.getElementById('sendConfirm').addEventListener('click', confirmSend);
-document.getElementById('createProject').addEventListener('click', createProject);
 document.getElementById('logout').addEventListener('click', async () => {
   try { await api('/api/logout', { method: 'POST' }); } catch (_) {}
   location.href = '/login';
@@ -804,9 +899,345 @@ document.getElementById('addUser').addEventListener('click', async () => {
   }
 });
 
+let executionPage = 1;
+let executionTotal = 0;
+let executionDetailId = null;
+let executionDetail = null;
+let executionLogEntries = [];
+let executionDetailTimer = null;
+let executionDetailRequest = 0;
+let executionHasMore = false;
+
+function syncExecutionFilters(clients, projects) {
+  const fill = (id, items, allLabel) => {
+    const select = document.getElementById(id);
+    const selected = select.value;
+    select.innerHTML = '';
+    select.add(new Option(allLabel, ''));
+    for (const item of items) select.add(new Option(item.name || item.id, item.id));
+    if ([...select.options].some(option => option.value === selected)) select.value = selected;
+  };
+  fill('executionClient', clients, '全部客户端');
+  fill('executionProject', projects, '全部项目');
+  fill('logsClient', clients, '全部客户端');
+}
+
+function sourceLabel(source) {
+  return ({ remote: '自动执行', manual: '手动执行', debug: '调试执行' })[source] || source || '-';
+}
+function executionStatusText(status) {
+  return ({ running: '执行中', completed: '已完成', failed: '失败', canceled: '已取消' })[status] || status || '-';
+}
+
+function executionDuration(item) {
+  if (!item.startedAt) return '-';
+  const start = new Date(item.startedAt).getTime();
+  const end = item.finishedAt ? new Date(item.finishedAt).getTime() : (item.status === 'running' ? Date.now() : new Date(item.updatedAt || item.startedAt).getTime());
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return '-';
+  const seconds = Math.round((end - start) / 1000);
+  return seconds < 60 ? seconds + ' 秒' : Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒';
+}
+
+async function cancelExecution(id, button) {
+  if (!confirm('确定结束该执行吗？该任务将被标记为已取消。')) return;
+  const original = button ? button.textContent : '';
+  if (button) { button.disabled = true; button.textContent = '结束中…'; }
+  try {
+    await api('/api/executions/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
+    await loadExecutions();
+    if (executionDetailId === id) {
+      executionDetailRequest++;
+      await loadExecutionDetail();
+    }
+  } catch (err) {
+    alert('结束失败：' + err.message);
+    if (button) { button.disabled = false; button.textContent = original; }
+  }
+}
+
+async function loadExecutions() {
+  try {
+    const params = new URLSearchParams({ page: String(executionPage), pageSize: '20' });
+    const filters = { status: 'executionStatus', source: 'executionSource', clientId: 'executionClient', projectId: 'executionProject' };
+    for (const [key, id] of Object.entries(filters)) {
+      const value = document.getElementById(id).value;
+      if (value) params.set(key, value);
+    }
+    const result = await api('/api/executions?' + params.toString());
+    executionTotal = result.total || 0;
+    const items = result.executions || [];
+    const body = document.getElementById('executionsBody');
+    body.innerHTML = '';
+    document.getElementById('executionsEmpty').hidden = items.length > 0;
+    document.getElementById('executionsEmpty').textContent = '暂无执行记录。';
+    document.getElementById('executionRetention').textContent = '默认保留 ' + (result.retentionDays || 30) + ' 天';
+    for (const item of items) {
+      const tr = document.createElement('tr');
+      const cancelBtn = item.status === 'running'
+        ? `<button class="danger small" data-cancel="${esc(item.id)}">结束</button>`
+        : '';
+      tr.innerHTML = `
+        <td>${fmtTime(item.startedAt)}</td>
+        <td>${esc(item.projectName || item.projectId || '-')}</td>
+        <td>${esc(item.clientName || item.clientId || '-')}</td>
+          <td>${sourceLabel(item.source)}</td>
+        <td>${esc(item.loops || 1)}</td>
+        <td><span class="pill ${esc(item.status)}">${executionStatusText(item.status)}</span></td>
+        <td>${executionDuration(item)}</td>
+        <td>${esc(item.logCount || 0)}</td>
+        <td><button class="ghost small" data-execution="${esc(item.id)}">详情</button> ${cancelBtn}</td>`;
+      body.appendChild(tr);
+    }
+    body.querySelectorAll('[data-execution]').forEach(button => {
+      button.addEventListener('click', () => openExecution(button.dataset.execution));
+    });
+    body.querySelectorAll('[data-cancel]').forEach(button => {
+      button.addEventListener('click', () => cancelExecution(button.dataset.cancel, button));
+    });
+    const pages = Math.max(1, Math.ceil(executionTotal / 20));
+    if (executionPage > pages) {
+      executionPage = pages;
+      return loadExecutions();
+    }
+    document.getElementById('executionPageInfo').textContent = `第 ${executionPage} / ${pages} 页 · 共 ${executionTotal} 条`;
+    document.getElementById('executionPrev').disabled = executionPage <= 1;
+    document.getElementById('executionNext').disabled = executionPage >= pages;
+  } catch (err) {
+    const empty = document.getElementById('executionsEmpty');
+    empty.hidden = false;
+    empty.textContent = '执行记录加载失败：' + err.message;
+  }
+}
+
+function renderExecutionDetail() {
+  if (!executionDetail) return;
+  document.getElementById('executionTitle').textContent = executionDetail.projectName || '执行详情';
+  document.getElementById('executionDetailMeta').innerHTML =
+    `开始时间：${fmtTime(executionDetail.startedAt)}<br>` +
+    `客户端：${esc(executionDetail.clientName || executionDetail.clientId || '-')}<br>` +
+    `来源：${sourceLabel(executionDetail.source)}<br>` +
+    `状态：${executionStatusText(executionDetail.status)}<br>` +
+    `循环：${esc(executionDetail.loops || 1)} 次<br>` +
+    `耗时：${executionDuration(executionDetail)}<br>` +
+    `日志：${esc(executionDetail.logCount || 0)} 条`;
+  const error = document.getElementById('executionError');
+  error.hidden = !executionDetail.error;
+  error.textContent = executionDetail.error || '';
+  document.getElementById('executionLogs').textContent = executionLogEntries.length
+    ? executionLogEntries.map(log => `[${fmtTime(log.time)}] ${log.message}`).join('\n')
+    : '暂无日志。';
+  document.getElementById('executionMore').hidden = !executionHasMore;
+}
+
+async function loadExecutionDetail() {
+  if (!executionDetailId) return;
+  const requestedId = executionDetailId;
+  const request = ++executionDetailRequest;
+  try {
+    const afterSeq = executionLogEntries.length ? executionLogEntries[executionLogEntries.length - 1].seq : 0;
+    const result = await api('/api/executions/' + encodeURIComponent(requestedId) + '?afterSeq=' + afterSeq);
+    if (request !== executionDetailRequest || requestedId !== executionDetailId) return;
+    executionDetail = result.execution || null;
+    if (executionDetail) executionDetail.logCount = result.logCount;
+    const bySeq = new Map(executionLogEntries.map(log => [log.seq, log]));
+    for (const log of (executionDetail?.logs || [])) bySeq.set(log.seq, log);
+    executionLogEntries = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+    executionHasMore = !!result.hasMore;
+    renderExecutionDetail();
+    if (executionDetail?.status === 'running' && executionDetailId) {
+      clearTimeout(executionDetailTimer);
+      executionDetailTimer = setTimeout(loadExecutionDetail, 2000);
+    }
+  } catch (err) {
+    if (request === executionDetailRequest && !executionLogEntries.length) {
+      document.getElementById('executionLogs').textContent = '日志加载失败：' + err.message;
+    }
+  }
+}
+
+function openExecution(id) {
+  clearTimeout(executionDetailTimer);
+  executionDetailId = id;
+  executionDetail = null;
+  executionLogEntries = [];
+  executionHasMore = false;
+  document.getElementById('executionTitle').textContent = '执行详情';
+  document.getElementById('executionDetailMeta').textContent = '';
+  document.getElementById('executionError').hidden = true;
+  document.getElementById('executionLogs').textContent = '正在加载日志...';
+  document.getElementById('executionModal').hidden = false;
+  loadExecutionDetail();
+}
+
+function closeExecution() {
+  clearTimeout(executionDetailTimer);
+  executionDetailTimer = null;
+  executionDetailId = null;
+  executionDetailRequest++;
+  document.getElementById('executionModal').hidden = true;
+}
+
+document.getElementById('refreshExecutions').addEventListener('click', loadExecutions);
+document.getElementById('executionClose').addEventListener('click', closeExecution);
+document.getElementById('executionMore').addEventListener('click', loadExecutionDetail);
+document.getElementById('executionModal').addEventListener('click', event => {
+  if (event.target === event.currentTarget) closeExecution();
+});
+document.getElementById('executionPrev').addEventListener('click', () => {
+  if (executionPage > 1) { executionPage--; loadExecutions(); }
+});
+document.getElementById('executionNext').addEventListener('click', () => {
+  if (executionPage * 20 < executionTotal) { executionPage++; loadExecutions(); }
+});
+['executionStatus', 'executionSource', 'executionClient', 'executionProject'].forEach(id => {
+  document.getElementById(id).addEventListener('change', () => { executionPage = 1; loadExecutions(); });
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && executionDetailId) closeExecution();
+});
+
+let projectLogsId = null;
+let projectLogsSource = '';
+
+async function loadProjectLogs() {
+  if (!projectLogsId) return;
+  const params = new URLSearchParams({ projectId: projectLogsId, page: '1', pageSize: '200' });
+  if (projectLogsSource) params.set('source', projectLogsSource);
+  try {
+    const result = await api('/api/executions?' + params.toString());
+    const items = result.executions || [];
+    const body = document.getElementById('projectLogsBody');
+    body.innerHTML = '';
+    const empty = document.getElementById('projectLogsEmpty');
+    empty.hidden = items.length > 0;
+    empty.textContent = items.length > 0 ? '' : (projectLogsSource ? '该来源暂无执行记录。' : '暂无执行记录。');
+    for (const item of items) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${fmtTime(item.startedAt)}</td>
+        <td>${esc(item.clientName || item.clientId || '-')}</td>
+        <td>${sourceLabel(item.source)}</td>
+        <td><span class="pill ${esc(item.status)}">${executionStatusText(item.status)}</span></td>
+        <td>${executionDuration(item)}</td>
+        <td>${esc(item.logCount || 0)}</td>
+        <td><button class="ghost small" data-execution="${esc(item.id)}">查看日志</button></td>`;
+      body.appendChild(tr);
+    }
+    body.querySelectorAll('[data-execution]').forEach(button => {
+      button.addEventListener('click', () => openExecution(button.dataset.execution));
+    });
+  } catch (err) {
+    const empty = document.getElementById('projectLogsEmpty');
+    empty.hidden = false;
+    empty.textContent = '加载失败：' + err.message;
+  }
+}
+
+function openProjectLogs(id, name) {
+  projectLogsId = id;
+  projectLogsSource = '';
+  document.getElementById('projectLogsTitle').textContent = '项目执行日志 · ' + (name || id);
+  document.querySelectorAll('#projectLogsTabs .logs-tab').forEach(tab => {
+    tab.classList.toggle('active', tab.dataset.source === '');
+  });
+  document.getElementById('projectLogsModal').hidden = false;
+  loadProjectLogs();
+}
+
+document.querySelectorAll('#projectLogsTabs .logs-tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    projectLogsSource = tab.dataset.source;
+    document.querySelectorAll('#projectLogsTabs .logs-tab').forEach(t => t.classList.toggle('active', t === tab));
+    loadProjectLogs();
+  });
+});
+document.getElementById('projectLogsClose').addEventListener('click', () => {
+  document.getElementById('projectLogsModal').hidden = true;
+});
 loadMe();
 refresh();
+loadExecutions();
 setInterval(refresh, 5000);
+setInterval(loadExecutions, 5000);
+
+// ===== 日志中心 =====
+let logsPage = 1;
+let logsTotal = 0;
+const LOGS_PAGE_SIZE = 50;
+
+function logLevelText(level) {
+  return ({ info: '信息', warn: '警告', error: '错误' })[level] || level || '-';
+}
+
+async function loadLogs() {
+  try {
+    const params = new URLSearchParams({ page: String(logsPage), pageSize: String(LOGS_PAGE_SIZE) });
+    const activeTab = document.querySelector('#logsPanel .logs-tab.active');
+    const category = activeTab ? activeTab.dataset.category : '';
+    const level = document.getElementById('logsLevel').value;
+    const clientId = document.getElementById('logsClient').value;
+    const q = document.getElementById('logsSearch').value.trim();
+    if (category) params.set('category', category);
+    if (level) params.set('level', level);
+    if (clientId) params.set('clientId', clientId);
+    if (q) params.set('q', q);
+    const result = await api('/api/logs?' + params.toString());
+    logsTotal = result.total || 0;
+    const retention = document.getElementById('logsRetention');
+    if (retention && result.retentionDays) retention.textContent = '默认保留 ' + result.retentionDays + ' 天';
+    const items = result.logs || [];
+    const body = document.getElementById('logsBody');
+    body.innerHTML = items.map((e) => {
+      const lvl = e.level || 'info';
+      return '<tr>'
+        + '<td>' + fmtTime(e.time) + '</td>'
+        + '<td><span class="level-' + esc(lvl) + '">' + esc(logLevelText(lvl)) + '</span></td>'
+        + '<td>' + esc(e.clientName || e.source || '系统') + '</td>'
+        + '<td>' + esc(e.message) + '</td>'
+        + '</tr>';
+    }).join('');
+    const empty = document.getElementById('logsEmpty');
+    empty.hidden = items.length > 0;
+    const pages = Math.max(1, Math.ceil(logsTotal / LOGS_PAGE_SIZE));
+    document.getElementById('logsPageInfo').textContent = '共 ' + logsTotal + ' 条 · 第 ' + logsPage + ' / ' + pages + ' 页';
+    document.getElementById('logsPrev').disabled = logsPage <= 1;
+    document.getElementById('logsNext').disabled = logsPage >= pages;
+  } catch (err) {
+    console.error('加载日志失败', err);
+  }
+}
+
+function bindLogsUI() {
+  document.querySelectorAll('#logsPanel .logs-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('#logsPanel .logs-tab').forEach((t) => t.classList.toggle('active', t === tab));
+      logsPage = 1;
+      loadLogs();
+    });
+  });
+  ['logsLevel', 'logsClient'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('change', () => { logsPage = 1; loadLogs(); });
+  });
+  const search = document.getElementById('logsSearch');
+  if (search) {
+    let timer = null;
+    search.addEventListener('input', () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { logsPage = 1; loadLogs(); }, 350);
+    });
+  }
+  const prev = document.getElementById('logsPrev');
+  const next = document.getElementById('logsNext');
+  if (prev) prev.addEventListener('click', () => { if (logsPage > 1) { logsPage--; loadLogs(); } });
+  if (next) next.addEventListener('click', () => { logsPage++; loadLogs(); });
+  const rf = document.getElementById('refreshLogs');
+  if (rf) rf.addEventListener('click', () => loadLogs());
+}
+
+bindLogsUI();
+loadLogs();
+setInterval(loadLogs, 10000);
 </script>
 </body>
 </html>

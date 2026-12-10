@@ -373,6 +373,17 @@ public sealed class WindowsInputService : IDisposable
             ["button"] = JsonSerializer.SerializeToElement(button),
             ["clicks"] = JsonSerializer.SerializeToElement(1)
         };
+        // 右上角关闭按钮随窗口宽度移动：额外记录右锚点，回放时按当前窗口宽度还原。
+        var rightOffset = pending.Window == null ? -1 : pending.Window.Left + pending.Window.Width - pending.X;
+        var topOffset = pending.Window == null ? -1 : pending.Y - pending.Window.Top;
+        if (rightOffset is >= 0 and <= 96 && topOffset is >= 0 and <= 72)
+        {
+            parameters["anchor"] = JsonSerializer.SerializeToElement("top-right");
+            parameters["rightOffset"] = JsonSerializer.SerializeToElement(rightOffset);
+            parameters["topOffset"] = JsonSerializer.SerializeToElement(topOffset);
+            // 右锚点已能精确定位，通用 X 小模板反而可能把点击中心拉偏。
+            parameters["findImage"] = JsonSerializer.SerializeToElement(false);
+        }
         var template = ScreenCapture.CaptureGray(pending.X - 20, pending.Y - 12, 40, 24);
         if (template != null)
         {

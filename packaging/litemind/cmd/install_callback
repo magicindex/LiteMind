@@ -21,8 +21,8 @@ if [ -n "${wizard_admin_password:-}" ] && [ ! -f "${PASS_FILE}" ]; then
         printf '%s\n' "${wizard_admin_username}" > "${USER_FILE}"
         chmod 600 "${USER_FILE}"
     fi
-    chown litemind:litemind "${PASS_FILE}" 2>/dev/null || true
-    chown litemind:litemind "${USER_FILE}" 2>/dev/null || true
+    chown "${TRIM_USERNAME}:${TRIM_GROUPNAME}" "${PASS_FILE}" 2>/dev/null || true
+    chown "${TRIM_USERNAME}:${TRIM_GROUPNAME}" "${USER_FILE}" 2>/dev/null || true
 fi
 
 exit 0

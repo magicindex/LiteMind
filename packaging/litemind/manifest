@@ -1,7 +1,7 @@
-appname=litemind
-version=0.1.9
+appname=cyberzero.litemind
+version=0.1.10
 display_name=弱机智能 LiteMind
-desc=录制与回放键鼠操作，支持节点编辑、弹窗定位和多终端下发。
+desc=<b>弱机智能 LiteMind — 软件简介</b><br><br>LiteMind 是一套键鼠录制与自动回放工具，由飞牛 fnOS 服务端和 Windows 客户端组成。它把鼠标点击、拖动、键盘输入、文本粘贴、等待等操作录制为可视化「积木流程」，既能在本机单机回放，也能由飞牛服务端统一管理、下发到多台 Windows 客户端批量执行，适合重复性桌面操作的无人值守自动化。
 source=thirdparty
 platform=x86
 
@@ -10,7 +10,7 @@ maintainer_url=
 
 os_min_version=1.2.1200
 desktop_uidir=ui
-desktop_applaunchname=litemind.main
+desktop_applaunchname=cyberzero.litemind.main
 
 ctl_stop=true
 service_port=7801

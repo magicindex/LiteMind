@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace LiteMind.Client.App;
 
@@ -11,11 +12,14 @@ namespace LiteMind.Client.App;
 public sealed class AssignmentPromptWindow : Window
 {
     private bool _decided;
+    private readonly DispatcherTimer? _autoAcceptTimer;
+    private int _autoAcceptRemaining;
 
     public event Action? Accepted;
     public event Action? Declined;
 
-    public AssignmentPromptWindow(string projectName, int loops)
+    /// <param name="autoAcceptSeconds">大于 0 时，倒计时结束后自动触发「开始执行」，用于客户端自动接受任务。</param>
+    public AssignmentPromptWindow(string projectName, int loops, int? autoAcceptSeconds = null)
     {
         Title = "LiteMind 远程任务";
         Icon = AppIcons.Window;
@@ -60,6 +64,26 @@ public sealed class AssignmentPromptWindow : Window
 
         var accept = new Button { Content = "开始执行", Classes = { "btn", "btn-primary" } };
         accept.Click += (_, _) => Decide(true);
+
+        // 自动接受任务：每秒递减按钮上的倒计时，到 0 自动开始执行。
+        if (autoAcceptSeconds is > 0)
+        {
+            _autoAcceptRemaining = autoAcceptSeconds.Value;
+            accept.Content = $"开始执行（{_autoAcceptRemaining}s）";
+            _autoAcceptTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _autoAcceptTimer.Tick += (_, _) =>
+            {
+                _autoAcceptRemaining--;
+                if (_autoAcceptRemaining <= 0)
+                {
+                    _autoAcceptTimer.Stop();
+                    Decide(true);
+                    return;
+                }
+                accept.Content = $"开始执行（{_autoAcceptRemaining}s）";
+            };
+            _autoAcceptTimer.Start();
+        }
 
         var decline = new Button { Content = "忽略", Classes = { "btn", "btn-ghost" } };
         decline.Click += (_, _) => Decide(false);
@@ -117,6 +141,7 @@ public sealed class AssignmentPromptWindow : Window
         {
             return;
         }
+        _autoAcceptTimer?.Stop();
         _decided = true;
         if (accepted)
         {

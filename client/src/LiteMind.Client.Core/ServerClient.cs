@@ -193,6 +193,39 @@ public sealed class ServerClient : IDisposable
         await EnsureSuccessAsync(res, ct);
     }
 
+    public async Task StartExecutionAsync(string id, string projectId, string? assignmentId, string source, int loops, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Put, BaseUrl + "/api/client/executions/" + Uri.EscapeDataString(id))
+        {
+            Content = JsonBody(new { projectId, assignmentId, source, loops })
+        };
+        req.Headers.TryAddWithoutValidation("X-Client-Token", Token);
+        using var res = await _http.SendAsync(req, ct);
+        await EnsureSuccessAsync(res, ct);
+    }
+
+    public async Task AppendExecutionLogsAsync(string id, List<ExecutionLogEntry> logs, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/api/client/executions/" + Uri.EscapeDataString(id) + "/logs")
+        {
+            Content = JsonBody(new { logs })
+        };
+        req.Headers.TryAddWithoutValidation("X-Client-Token", Token);
+        using var res = await _http.SendAsync(req, ct);
+        await EnsureSuccessAsync(res, ct);
+    }
+
+    public async Task FinishExecutionAsync(string id, string status, string? error, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/api/client/executions/" + Uri.EscapeDataString(id) + "/finish")
+        {
+            Content = JsonBody(new { status, error })
+        };
+        req.Headers.TryAddWithoutValidation("X-Client-Token", Token);
+        using var res = await _http.SendAsync(req, ct);
+        await EnsureSuccessAsync(res, ct);
+    }
+
     private static StringContent JsonBody(object body)
     {
         var json = JsonSerializer.Serialize(body, JsonOptions);

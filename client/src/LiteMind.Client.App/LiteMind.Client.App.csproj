@@ -8,7 +8,7 @@
     <ApplicationIcon>Assets\litemind.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- 版本与版权元数据：会写入 exe 文件属性（详细信息）的版本/产品/公司/版权字段。 -->
-    <Version>2026.12.10.8</Version>
+    <Version>2026.12.10.12</Version>
     <Product>弱机智能 LiteMind</Product>
     <Company>cyberzero</Company>
     <Authors>cyberzero</Authors>
@@ -21,6 +21,9 @@
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <PublishReadyToRun>false</PublishReadyToRun>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- 将 Avalonia / Skia / HarfBuzz 等原生 DLL 也装入单文件，运行时自动释放到临时目录，
+         分发目录只需保留 exe；配合 self-contained 发布，无需目标系统预装 .NET。 -->
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <DebuggerSupport>false</DebuggerSupport>
     <PublishTrimmed>true</PublishTrimmed>
     <TrimMode>partial</TrimMode>
