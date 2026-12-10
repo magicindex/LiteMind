@@ -8,7 +8,7 @@
     <ApplicationIcon>Assets\litemind.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- 版本与版权元数据：会写入 exe 文件属性（详细信息）的版本/产品/公司/版权字段。 -->
-    <Version>2026.12.10.12</Version>
+    <Version>2026.12.10.13</Version>
     <Product>弱机智能 LiteMind</Product>
     <Company>cyberzero</Company>
     <Authors>cyberzero</Authors>
