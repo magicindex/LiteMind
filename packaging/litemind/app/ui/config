@@ -11,6 +11,15 @@
       "control": {
         "accessPerm": "readonly"
       }
+    },
+    "cyberzero.litemind.direct": {
+      "title": "弱机智能 LiteMind（直连）",
+      "icon": "images/icon_{0}.png",
+      "type": "url",
+      "protocol": "http",
+      "port": "7801",
+      "url": "/",
+      "allUsers": false
     }
   }
 }

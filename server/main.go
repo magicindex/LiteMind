@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	appVersion   = "0.1.10"
+	appVersion   = "0.1.12"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"
@@ -1372,10 +1372,23 @@ func clientIP(r *http.Request) string {
 }
 
 func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"username": a.currentUsername(r),
 		"isAdmin":  a.isAdmin(r),
-	})
+	}
+	if isGatewayRequest(r) {
+		uid, name, isFnosAdmin := gatewayUser(r)
+		resp["gateway"] = true
+		resp["loginMethod"] = "fnos"
+		resp["fnosUid"] = uid
+		resp["fnosName"] = name
+		resp["fnosIsAdmin"] = isFnosAdmin
+		resp["fnosBound"] = a.fnosBound(uid)
+	} else {
+		resp["gateway"] = false
+		resp["loginMethod"] = "password"
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (a *App) handleListUsers(w http.ResponseWriter, r *http.Request) {

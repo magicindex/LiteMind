@@ -445,6 +445,9 @@ button:disabled { opacity: .45; cursor: not-allowed; }
     <div class="about-card">
       <h3>设置</h3>
 
+      <h4>当前登录</h4>
+      <div id="loginStatus" class="bindings"></div>
+
       <h4>用户管理</h4>
       <div class="table-wrap">
         <table>
@@ -778,6 +781,7 @@ async function loadMe() {
 
 async function openSettings() {
   document.getElementById('settingsModal').hidden = false;
+  renderLoginStatus();
   await loadSettings();
 }
 
@@ -817,19 +821,46 @@ function renderBindings(bindings) {
   const box = document.getElementById('bindingsList');
   box.innerHTML = '';
   if (!bindings.length) {
-    box.innerHTML = '<p class="empty">还没有关联的飞牛账号。</p>';
+    box.innerHTML = '<p class="empty">还没有关联的飞牛账号。从飞牛桌面打开 LiteMind 并完成首次登录，即会自动关联当前飞牛账号，之后可免密进入。</p>';
     return;
   }
   for (const b of bindings) {
+    const isCurrent = currentUser.gateway && String(currentUser.fnosUid) === String(b.uid);
     const item = document.createElement('div');
     item.className = 'binding-item';
     item.innerHTML =
       '<div class="meta">' +
-        '<strong>' + esc(b.name || b.uid) + '</strong>' +
+        '<strong>' + esc(b.name || b.uid) + (isCurrent ? ' <span class="pill">当前</span>' : '') + '</strong>' +
         '<small>UID ' + esc(b.uid) + ' · 关联于 ' + fmtTime(b.boundAt) + '</small>' +
       '</div>' +
-      '<button class="ghost small danger" data-unbind="' + esc(b.uid) + '">解除关联</button>';
+      '<button class="ghost small danger" data-unbind="' + esc(b.uid) + '"' + (isCurrent ? ' disabled' : '') + '>解除关联</button>';
     box.appendChild(item);
+  }
+}
+
+function renderLoginStatus() {
+  const box = document.getElementById('loginStatus');
+  if (!box) return;
+  if (currentUser.gateway) {
+    const name = currentUser.fnosName || currentUser.fnosUid || '未知';
+    box.innerHTML =
+      '<div class="binding-item">' +
+        '<div class="meta">' +
+          '<strong>' + esc(name) + '</strong>' +
+          '<small>飞牛账号 UID ' + esc(currentUser.fnosUid || '-') + ' · ' +
+            (currentUser.fnosBound ? '已关联，免密登录' : '尚未关联，需先完成首次密码登录绑定') + '</small>' +
+        '</div>' +
+        '<span class="pill">' + (currentUser.fnosBound ? '飞牛账号登录' : '待关联') + '</span>' +
+      '</div>';
+  } else {
+    box.innerHTML =
+      '<div class="binding-item">' +
+        '<div class="meta">' +
+          '<strong>' + esc(currentUser.username || '-') + '</strong>' +
+          '<small>端口直连 · 管理员密码登录</small>' +
+        '</div>' +
+        '<span class="pill">密码登录</span>' +
+      '</div>';
   }
 }
 
