@@ -23,13 +23,19 @@ import (
 )
 
 const (
-	appVersion   = "0.1.12"
+	appVersion   = "0.1.13"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"
 )
 
-const gatewayPrefix = "/app/cyberzero.litemind"
+// gatewayPrefix 是飞牛网关转发请求时使用的路径前缀。
+// fnOS 网关会把 appname 的点替换成 dash，并附加 "-main" 后缀（基于 desktop_applaunchname）。
+const gatewayPrefix = "/app/cyberzero-litemind-main"
+
+// legacyGatewayPrefix 是 v0.1.12 及更早版本使用的点格式前缀，
+// gatewayHandler 会同时识别这两种格式以保证平滑升级。
+const legacyGatewayPrefix = "/app/cyberzero.litemind"
 
 type gatewayContextKey struct{}
 
@@ -1794,13 +1800,26 @@ func main() {
 	mux.HandleFunc("GET /", app.authPage(app.handleIndex))
 
 	gatewayHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, gatewayPrefix) {
-			p := strings.TrimPrefix(r.URL.Path, gatewayPrefix)
-			if p == "" {
+		// fnOS 网关可能用 dash 格式（cyberzero-litemind-main）或 dot 格式（cyberzero.litemind）
+		// 转发请求，这里同时兼容两种前缀，优先匹配当前前缀。
+		p := r.URL.Path
+		switch {
+		case strings.HasPrefix(p, gatewayPrefix):
+			p = strings.TrimPrefix(p, gatewayPrefix)
+		case strings.HasPrefix(p, legacyGatewayPrefix):
+			p = strings.TrimPrefix(p, legacyGatewayPrefix)
+		case strings.HasPrefix(p, "/app/"):
+			// 兜底：飞牛可能用任意 dash 变体前缀，统一 trim 掉 "/app/<段>"
+			if idx := strings.IndexByte(p[5:], '/'); idx >= 0 {
+				p = p[5+idx:]
+			} else {
 				p = "/"
 			}
-			r.URL.Path = p
 		}
+		if p == "" {
+			p = "/"
+		}
+		r.URL.Path = p
 		ctx := context.WithValue(r.Context(), gatewayContextKey{}, true)
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	})

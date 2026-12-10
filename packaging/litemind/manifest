@@ -1,6 +1,6 @@
 appname=cyberzero.litemind
-version=0.1.12
-changelog=修复服务端与清单版本号不一致；新增端口直连桌面入口；完善飞牛账号关联管理 UI；修正运行用户与应用名不一致问题。
+version=0.1.13
+changelog=修复飞牛网关无法转发请求：gatewayPrefix 对齐 fnOS 自动生成的 dash 格式；gatewayHandler 同时兼容 dot 与 dash 两种前缀格式；之前版本桌面打开返回 Not Found 404 由此修复。
 display_name=弱机智能 LiteMind
 desc=<b>弱机智能 LiteMind — 软件简介</b><br><br>LiteMind 是一套键鼠录制与自动回放工具，由飞牛 fnOS 服务端和 Windows 客户端组成。它把鼠标点击、拖动、键盘输入、文本粘贴、等待等操作录制为可视化「积木流程」，既能在本机单机回放，也能由飞牛服务端统一管理、下发到多台 Windows 客户端批量执行，适合重复性桌面操作的无人值守自动化。
 source=thirdparty

@@ -4,9 +4,9 @@
       "title": "弱机智能 LiteMind",
       "icon": "images/icon_{0}.png",
       "type": "iframe",
-      "gatewayPrefix": "/app/cyberzero.litemind",
+      "gatewayPrefix": "/app/cyberzero-litemind-main",
       "gatewaySocket": "app.sock",
-      "url": "/app/cyberzero.litemind",
+      "url": "/app/cyberzero-litemind-main",
       "allUsers": false,
       "control": {
         "accessPerm": "readonly"
