@@ -22,7 +22,8 @@ import (
 	"time"
 )
 
-const (
+var (
+	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.13" 注入
 	appVersion   = "0.1.13"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"

@@ -1,0 +1,17 @@
+services:
+  litemind:
+    image: ghcr.io/magicindex/litemind:${TAG:-latest}
+    container_name: litemind
+    restart: unless-stopped
+    ports:
+      - "7801:7801"
+    environment:
+      - LITEMIND_ADMIN_PASSWORD=${LITEMIND_ADMIN_PASSWORD:-changeme}
+      - LITEMIND_ADMIN_USERNAME=admin
+      - LITEMIND_DATA=/data
+      - LITEMIND_PORT=7801
+    volumes:
+      - litemind-data:/data
+
+volumes:
+  litemind-data:

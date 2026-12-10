@@ -1,0 +1,5 @@
+*.exe
+*.syso
+*_test.go
+testdata/
+.DS_Store
