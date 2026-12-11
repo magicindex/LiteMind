@@ -2382,11 +2382,24 @@ func (a *App) saveServerSettings() error {
 	return os.Rename(tmp, a.settingsPath)
 }
 
-// githubHTTPClient 返回访问 GitHub 用的 HTTP 客户端；配置了代理时请求全部走代理。
-func (a *App) githubHTTPClient(timeout time.Duration) *http.Client {
-	a.settingsMu.Lock()
-	proxy := strings.TrimSpace(a.settings.GitHubProxy)
-	a.settingsMu.Unlock()
+// validateProxyURL 校验代理地址；空字符串表示直连。
+func validateProxyURL(proxy string) error {
+	if proxy == "" {
+		return nil
+	}
+	u, err := url.Parse(proxy)
+	if err != nil || u.Host == "" {
+		return errors.New("代理地址格式不正确，例如 http://192.168.3.1:7890")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+		return nil
+	default:
+		return errors.New("代理协议只支持 http / https / socks5")
+	}
+}
+
+func newGitHubHTTPClient(proxy string, timeout time.Duration) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if proxy != "" {
 		if u, err := url.Parse(proxy); err == nil {
@@ -2394,6 +2407,82 @@ func (a *App) githubHTTPClient(timeout time.Duration) *http.Client {
 		}
 	}
 	return &http.Client{Timeout: timeout, Transport: transport}
+}
+
+// githubHTTPClient 返回访问 GitHub 用的 HTTP 客户端；配置了代理时请求全部走代理。
+func (a *App) githubHTTPClient(timeout time.Duration) *http.Client {
+	a.settingsMu.Lock()
+	proxy := strings.TrimSpace(a.settings.GitHubProxy)
+	a.settingsMu.Unlock()
+	return newGitHubHTTPClient(proxy, timeout)
+}
+
+// githubProbeURL 是连通性测试用的轻量接口，只取 1 条发布信息。
+const githubProbeURL = "https://api.github.com/repos/magicindex/LiteMind/releases?per_page=1"
+
+// handleTestGitHubProxy 用指定代理（留空则直连）探测 GitHub 是否可达，供设置页显示连通状态。
+func (a *App) handleTestGitHubProxy(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		GitHubProxy string `json:"githubProxy"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式不正确"})
+		return
+	}
+	proxy := strings.TrimSpace(req.GitHubProxy)
+	if err := validateProxyURL(proxy); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	probeReq, err := http.NewRequestWithContext(ctx, http.MethodGet, githubProbeURL, nil)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	probeReq.Header.Set("Accept", "application/vnd.github+json")
+	probeReq.Header.Set("User-Agent", "LiteMind-Server/"+appVersion)
+	start := time.Now()
+	res, err := newGitHubHTTPClient(proxy, 15*time.Second).Do(probeReq)
+	elapsed := time.Since(start).Milliseconds()
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        false,
+			"latencyMs": elapsed,
+			"viaProxy":  proxy != "",
+			"error":     describeGitHubError(err, proxy != ""),
+		})
+		return
+	}
+	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
+	out := map[string]any{
+		"ok":        res.StatusCode == http.StatusOK,
+		"status":    res.StatusCode,
+		"latencyMs": elapsed,
+		"viaProxy":  proxy != "",
+	}
+	if res.StatusCode != http.StatusOK {
+		out["error"] = fmt.Sprintf("GitHub 返回 HTTP %d", res.StatusCode)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// describeGitHubError 把网络错误翻译成设置页能读懂的原因。
+func describeGitHubError(err error, viaProxy bool) string {
+	msg := err.Error()
+	lower := strings.ToLower(msg)
+	switch {
+	case strings.Contains(lower, "proxyconnect") || strings.Contains(lower, "socks"):
+		return "代理连接失败：" + msg
+	case strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded"):
+		return "请求超时：" + msg
+	}
+	if viaProxy {
+		return "经代理访问 GitHub 失败：" + msg
+	}
+	return "无法连接 GitHub：" + msg
 }
 
 func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -2412,18 +2501,9 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	proxy := strings.TrimSpace(req.GitHubProxy)
-	if proxy != "" {
-		u, err := url.Parse(proxy)
-		if err != nil || u.Host == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "代理地址格式不正确，例如 http://192.168.3.1:7890"})
-			return
-		}
-		switch strings.ToLower(u.Scheme) {
-		case "http", "https", "socks5", "socks5h":
-		default:
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "代理协议只支持 http / https / socks5"})
-			return
-		}
+	if err := validateProxyURL(proxy); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
 	}
 	a.settingsMu.Lock()
 	a.settings.GitHubProxy = proxy
@@ -2643,6 +2723,7 @@ func main() {
 	mux.HandleFunc("GET /api/health", app.handleHealth)
 	mux.HandleFunc("GET /api/settings", app.authAPI(app.handleGetSettings))
 	mux.HandleFunc("POST /api/settings", app.authAdmin(app.handleUpdateSettings))
+	mux.HandleFunc("POST /api/settings/proxy-test", app.authAPI(app.handleTestGitHubProxy))
 	mux.HandleFunc("GET /icon.png", app.handleIcon)
 	mux.HandleFunc("GET /download/client", app.authAPI(app.handleClientDownload))
 	mux.HandleFunc("GET /api/client-packages", app.authAPI(app.handleListClientPackages))

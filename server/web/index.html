@@ -236,6 +236,11 @@ button.ghost.danger:hover { background: color-mix(in srgb, var(--danger) 12%, tr
 button:disabled { opacity: .45; cursor: not-allowed; }
 .settings-add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
 .settings-add input { flex: 1 1 150px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.proxy-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+.proxy-status { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid transparent; line-height: 1.6; }
+.proxy-status.pending { color: #6d7f76; background: #f1f6f3; border-color: #dce5e0; }
+.proxy-status.ok { color: #0b7a45; background: #e8f7ef; border-color: #b9e3cb; }
+.proxy-status.bad { color: #a12d1f; background: #fdeeec; border-color: #f2c9c3; }
 .settings-check { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .bindings { display: grid; gap: 8px; }
 .binding-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
@@ -667,6 +672,10 @@ button:disabled { opacity: .45; cursor: not-allowed; }
         <button id="saveProxy" class="small" type="button">保存</button>
       </div>
       <p class="hint">仅用于服务端从 GitHub 拉取 Windows 客户端安装包，支持 http / https / socks5 代理。需要认证时把账号写进地址，如 http://user:pass@192.168.3.1:7890；密码含 @ : / # 需转义为 %40 %3A %2F %23。留空表示直连，保存后重新点「下载客户端」生效。</p>
+      <div class="proxy-actions">
+        <button id="testProxy" class="ghost small" type="button">测试连通性</button>
+        <span id="proxyStatus" class="proxy-status" hidden></span>
+      </div>
 
       <div class="send-actions">
         <button id="settingsClose" class="ghost small" type="button">关闭</button>
@@ -1418,6 +1427,37 @@ document.getElementById('saveProxy').addEventListener('click', async () => {
   } finally {
     button.disabled = false;
   }
+});
+function setProxyStatus(kind, text) {
+  const el = document.getElementById('proxyStatus');
+  el.className = 'proxy-status ' + kind;
+  el.textContent = text;
+  el.hidden = false;
+}
+document.getElementById('testProxy').addEventListener('click', async () => {
+  const button = document.getElementById('testProxy');
+  button.disabled = true;
+  setProxyStatus('pending', '正在测试…');
+  try {
+    const proxy = document.getElementById('githubProxy').value.trim();
+    const res = await api('/api/settings/proxy-test', {
+      method: 'POST',
+      body: JSON.stringify({ githubProxy: proxy })
+    });
+    if (res.ok) {
+      setProxyStatus('ok', '连通正常 · ' + res.latencyMs + ' ms · ' + (res.viaProxy ? '经代理' : '直连'));
+    } else {
+      setProxyStatus('bad', '不通：' + (res.error || ('HTTP ' + res.status)));
+    }
+  } catch (err) {
+    setProxyStatus('bad', '测试失败：' + err.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+document.getElementById('githubProxy').addEventListener('input', () => {
+  const el = document.getElementById('proxyStatus');
+  if (el) el.hidden = true;
 });
 document.getElementById('settingsClose').addEventListener('click', () => {
   document.getElementById('settingsModal').hidden = true;
