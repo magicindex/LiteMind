@@ -661,6 +661,13 @@ button:disabled { opacity: .45; cursor: not-allowed; }
       <div id="bindingsList" class="bindings"></div>
       <p class="hint">从飞牛桌面首次登录会自动关联当前飞牛账号，关联后可免密进入；在此可解除关联。</p>
 
+      <h4>代理设置</h4>
+      <div class="settings-add">
+        <input id="githubProxy" placeholder="http://192.168.3.1:7890（留空表示直连）" style="flex:1" spellcheck="false" />
+        <button id="saveProxy" class="small" type="button">保存</button>
+      </div>
+      <p class="hint">仅用于服务端从 GitHub 拉取 Windows 客户端安装包，支持 http / https / socks5 代理；保存后重新点「下载客户端」即走该代理。</p>
+
       <div class="send-actions">
         <button id="settingsClose" class="ghost small" type="button">关闭</button>
       </div>
@@ -1315,12 +1322,14 @@ async function openSettings() {
 
 async function loadSettings() {
   try {
-    const [users, bindings] = await Promise.all([
+    const [users, bindings, settings] = await Promise.all([
       api('/api/users'),
-      api('/api/fnos-bindings')
+      api('/api/fnos-bindings'),
+      api('/api/settings')
     ]);
     renderUsers(users.users || []);
     renderBindings(bindings.bindings || []);
+    document.getElementById('githubProxy').value = settings.githubProxy || '';
   } catch (err) {
     await showAlert('加载设置失败：' + err.message);
   }
@@ -1393,6 +1402,23 @@ function renderLoginStatus() {
 }
 
 document.getElementById('settingsBtn').addEventListener('click', openSettings);
+document.getElementById('saveProxy').addEventListener('click', async () => {
+  const button = document.getElementById('saveProxy');
+  button.disabled = true;
+  try {
+    const proxy = document.getElementById('githubProxy').value.trim();
+    const res = await api('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({ githubProxy: proxy })
+    });
+    document.getElementById('githubProxy').value = res.githubProxy || '';
+    await showAlert(proxy ? '代理已保存，重新「下载客户端」时将走该代理。' : '已清空代理，客户端下载将直连 GitHub。');
+  } catch (err) {
+    await showAlert('保存失败：' + err.message);
+  } finally {
+    button.disabled = false;
+  }
+});
 document.getElementById('settingsClose').addEventListener('click', () => {
   document.getElementById('settingsModal').hidden = true;
 });

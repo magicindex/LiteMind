@@ -1,4 +1,4 @@
-﻿package main
+package main
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -729,6 +730,10 @@ type App struct {
 	usersPath  string
 	users      map[string]*User
 
+	settingsPath string
+	settingsMu   sync.Mutex
+	settings     serverSettings
+
 	clientPullMu     sync.Mutex
 	clientPull       clientPullStatus
 	clientReleaseURL string
@@ -1339,7 +1344,7 @@ func (a *App) pullLatestClientPackage(dir string) error {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "LiteMind-Server/"+appVersion)
-	metadataClient := &http.Client{Timeout: 30 * time.Second}
+	metadataClient := a.githubHTTPClient(30 * time.Second)
 	res, err := metadataClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("无法连接 GitHub：%w", err)
@@ -1432,7 +1437,7 @@ func (a *App) downloadClientPackage(dir string, asset clientReleaseAsset, index,
 		return err
 	}
 	downloadReq.Header.Set("User-Agent", "LiteMind-Server/"+appVersion)
-	downloadClient := &http.Client{Timeout: 20 * time.Minute}
+	downloadClient := a.githubHTTPClient(20 * time.Minute)
 	downloadRes, err := downloadClient.Do(downloadReq)
 	if err != nil {
 		return fmt.Errorf("下载连接失败：%w", err)
@@ -2345,6 +2350,91 @@ func loadUsers(dataDir, adminPassword, adminUsername string) (map[string]*User, 
 	return users, path
 }
 
+// serverSettings 是保存在数据目录 settings.json 的服务端配置。
+// 目前只有 GitHub 代理：仅用于服务端从 GitHub 拉取客户端安装包，不影响其他网络请求。
+type serverSettings struct {
+	GitHubProxy string `json:"githubProxy"`
+}
+
+func loadServerSettings(dataDir string) (serverSettings, string) {
+	path := filepath.Join(dataDir, "settings.json")
+	var s serverSettings
+	if b, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(b, &s)
+	}
+	return s, path
+}
+
+func (a *App) saveServerSettings() error {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	b, err := json.MarshalIndent(a.settings, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(a.settingsPath), 0o755); err != nil {
+		return err
+	}
+	tmp := a.settingsPath + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, a.settingsPath)
+}
+
+// githubHTTPClient 返回访问 GitHub 用的 HTTP 客户端；配置了代理时请求全部走代理。
+func (a *App) githubHTTPClient(timeout time.Duration) *http.Client {
+	a.settingsMu.Lock()
+	proxy := strings.TrimSpace(a.settings.GitHubProxy)
+	a.settingsMu.Unlock()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if proxy != "" {
+		if u, err := url.Parse(proxy); err == nil {
+			transport.Proxy = http.ProxyURL(u)
+		}
+	}
+	return &http.Client{Timeout: timeout, Transport: transport}
+}
+
+func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	a.settingsMu.Lock()
+	proxy := a.settings.GitHubProxy
+	a.settingsMu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"githubProxy": proxy})
+}
+
+func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		GitHubProxy string `json:"githubProxy"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式不正确"})
+		return
+	}
+	proxy := strings.TrimSpace(req.GitHubProxy)
+	if proxy != "" {
+		u, err := url.Parse(proxy)
+		if err != nil || u.Host == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "代理地址格式不正确，例如 http://192.168.3.1:7890"})
+			return
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "http", "https", "socks5", "socks5h":
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "代理协议只支持 http / https / socks5"})
+			return
+		}
+	}
+	a.settingsMu.Lock()
+	a.settings.GitHubProxy = proxy
+	a.settingsMu.Unlock()
+	if err := a.saveServerSettings(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "保存设置失败：" + err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "githubProxy": proxy})
+}
+
 func (a *App) logSystem(level, message string) {
 	if a.logs == nil {
 		return
@@ -2513,6 +2603,7 @@ func main() {
 	}
 
 	users, usersPath := loadUsers(dataDir, password, adminUsername)
+	settings, settingsPath := loadServerSettings(dataDir)
 	app := &App{
 		store:           store,
 		executions:      executions,
@@ -2523,6 +2614,8 @@ func main() {
 		bindings:        make(map[string]fnosBinding),
 		usersPath:       usersPath,
 		users:           users,
+		settingsPath:    settingsPath,
+		settings:        settings,
 		offlineNotified: make(map[string]bool),
 	}
 	app.restoreClientPresence()
@@ -2548,6 +2641,8 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", app.handleHealth)
+	mux.HandleFunc("GET /api/settings", app.authAPI(app.handleGetSettings))
+	mux.HandleFunc("POST /api/settings", app.authAdmin(app.handleUpdateSettings))
 	mux.HandleFunc("GET /icon.png", app.handleIcon)
 	mux.HandleFunc("GET /download/client", app.authAPI(app.handleClientDownload))
 	mux.HandleFunc("GET /api/client-packages", app.authAPI(app.handleListClientPackages))
