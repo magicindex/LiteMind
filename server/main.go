@@ -1,4 +1,4 @@
-package main
+﻿package main
 
 import (
 	"context"
@@ -25,8 +25,8 @@ import (
 )
 
 var (
-	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.14" 注入
-	appVersion   = "0.1.14"
+	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.15" 注入
+	appVersion   = "0.1.15"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"

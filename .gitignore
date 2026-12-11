@@ -1,10 +1,10 @@
-# ===== 构建产物 / 发布包（默认不入库，白名单保留当前发布版本）=====
+﻿# ===== 构建产物 / 发布包（默认不入库，白名单保留当前发布版本）=====
 **/bin/
 **/obj/
 **/publish/
 dist/*
-!dist/LiteMind.Client-2026.12.11.36-win-x64.exe
-!dist/cyberzero.litemind-0.1.14.fpk
+!dist/LiteMind.Client-2026.12.11.37-win-x64.exe
+!dist/cyberzero.litemind-0.1.15.fpk
 
 # 服务端编译产物（Windows / Linux 二进制）
 /server/server.exe

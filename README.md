@@ -1,4 +1,4 @@
-# 弱机智能 LiteMind
+﻿# 弱机智能 LiteMind
 
 LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 和 **服务端** 组成。服务端可安装为飞牛 fnOS 应用（fpk），也可以用 Docker Compose 一键部署。它把鼠标点击、拖动、键盘输入、文本粘贴和等待等操作保存为可视化积木流程，支持本机回放，也支持由服务端统一管理并下发到多台客户端执行。
 
@@ -6,9 +6,9 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 
 
 | 组件 | 当前版本 | 安装包 |
 | --- | --- | --- |
-| Windows 客户端（x64，自包含单文件） | 2026.12.11.36 | [LiteMind.Client-2026.12.11.36-win-x64.exe](dist/LiteMind.Client-2026.12.11.36-win-x64.exe) |
-| 飞牛 fnOS 服务端（x86_64） | 0.1.14 | [cyberzero.litemind-0.1.14.fpk](dist/cyberzero.litemind-0.1.14.fpk) |
-| Docker 服务端镜像（x86_64） | 0.1.14 | `ghcr.io/magicindex/litemind:0.1.14`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
+| Windows 客户端（x64，自包含单文件） | 2026.12.11.37 | [LiteMind.Client-2026.12.11.37-win-x64.exe](dist/LiteMind.Client-2026.12.11.37-win-x64.exe) |
+| 飞牛 fnOS 服务端（x86_64） | 0.1.15 | [cyberzero.litemind-0.1.15.fpk](dist/cyberzero.litemind-0.1.15.fpk) |
+| Docker 服务端镜像（x86_64） | 0.1.15 | `ghcr.io/magicindex/litemind:0.1.15`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
 
 也可以访问仓库的 [Releases](https://github.com/magicindex/LiteMind/releases) 页面下载已发布版本。
 
@@ -17,13 +17,13 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 
 Windows 客户端：
 
 ```text
-083B330A68AEEDE892381748B2239363D94B99B4C0A6D663103E9FA69FA4880B
+3387D1B72599D37D8AE36C8A145592E1735E5F23F884299BFB290DEDB704D7EA
 ```
 
 飞牛 fnOS 安装包：
 
 ```text
-1640F26EA3F4993F4571E2629B5A2B82FDFFA93A40456B97CA01D46B5A1CC8D3
+0F7DEA03D30D1204837F51A03F24D11ADDFEA2A0C2C3B3EC2C05EA0F5318A1D7
 ```
 
 ## 主要功能
@@ -61,7 +61,7 @@ Windows 客户端：
 
 ### Windows 客户端
 
-1. 下载 `LiteMind.Client-2026.12.11.36-win-x64.exe`（单文件自包含）。
+1. 下载 `LiteMind.Client-2026.12.11.37-win-x64.exe`（单文件自包含）。
 2. 双击运行，无需单独安装 .NET 运行时。
 3. 仅在单机使用时可直接新建或选择本地项目；需要远程任务时，填写服务器地址并连接。
 
@@ -69,7 +69,7 @@ Windows 客户端：
 
 ### 飞牛 fnOS 服务端
 
-1. 在飞牛应用中心选择手动安装，上传 `cyberzero.litemind-0.1.14.fpk`。
+1. 在飞牛应用中心选择手动安装，上传 `cyberzero.litemind-0.1.15.fpk`。
 2. 安装完成后，从飞牛桌面打开「弱机智能 LiteMind」。
 3. 服务端默认端口为 `7801`；Windows 客户端连接地址通常为 `http://飞牛IP:7801`。
 4. 在网页管理端创建、编辑并保存项目，再选择在线客户端下发执行。
@@ -83,7 +83,7 @@ Windows 客户端：
 
 ```dotenv
 LITEMIND_ADMIN_PASSWORD=你的强密码
-TAG=0.1.14
+TAG=0.1.15
 ```
 
 3. 启动：
