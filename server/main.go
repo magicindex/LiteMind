@@ -1344,10 +1344,22 @@ func (a *App) pullLatestClientPackage(dir string) error {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "LiteMind-Server/"+appVersion)
-	metadataClient := a.githubHTTPClient(30 * time.Second)
-	res, err := metadataClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("无法连接 GitHub：%w", err)
+	proxy := a.currentProxy()
+	metadataClient := newGitHubHTTPClient(proxy, 30*time.Second)
+	var res *http.Response
+	// GitHub 直连时常被重置，重试 3 次能覆盖偶发的 unexpected EOF。
+	for attempt := 1; ; attempt++ {
+		res, err = metadataClient.Do(req)
+		if err == nil {
+			break
+		}
+		if attempt >= 3 {
+			return githubNetworkError("查询发布信息", err, proxy)
+		}
+		a.clientPullMu.Lock()
+		a.clientPull.Message = fmt.Sprintf("连接 GitHub 失败，正在重试（%d/3）...", attempt+1)
+		a.clientPullMu.Unlock()
+		time.Sleep(time.Duration(attempt) * time.Second)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
@@ -1437,10 +1449,21 @@ func (a *App) downloadClientPackage(dir string, asset clientReleaseAsset, index,
 		return err
 	}
 	downloadReq.Header.Set("User-Agent", "LiteMind-Server/"+appVersion)
-	downloadClient := a.githubHTTPClient(20 * time.Minute)
-	downloadRes, err := downloadClient.Do(downloadReq)
-	if err != nil {
-		return fmt.Errorf("下载连接失败：%w", err)
+	proxy := a.currentProxy()
+	downloadClient := newGitHubHTTPClient(proxy, 20*time.Minute)
+	var downloadRes *http.Response
+	for attempt := 1; ; attempt++ {
+		downloadRes, err = downloadClient.Do(downloadReq)
+		if err == nil {
+			break
+		}
+		if attempt >= 2 {
+			return githubNetworkError("下载客户端安装包", err, proxy)
+		}
+		a.clientPullMu.Lock()
+		a.clientPull.Message = fmt.Sprintf("下载中断，正在重试 %s（%d/%d）", asset.Name, index, count)
+		a.clientPullMu.Unlock()
+		time.Sleep(2 * time.Second)
 	}
 	defer downloadRes.Body.Close()
 	if downloadRes.StatusCode != http.StatusOK {
@@ -2467,6 +2490,33 @@ func (a *App) handleTestGitHubProxy(w http.ResponseWriter, r *http.Request) {
 		out["error"] = fmt.Sprintf("GitHub 返回 HTTP %d", res.StatusCode)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// currentProxy 返回当前生效的 GitHub 代理地址（可能为空）。
+func (a *App) currentProxy() string {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	return strings.TrimSpace(a.settings.GitHubProxy)
+}
+
+// maskProxy 隐藏代理地址里的账号密码，用于展示在错误提示中。
+func maskProxy(proxy string) string {
+	if proxy == "" {
+		return ""
+	}
+	u, err := url.Parse(proxy)
+	if err != nil || u.Host == "" {
+		return proxy
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// githubNetworkError 生成便于排错的连接错误文案，注明本次是直连还是经代理。
+func githubNetworkError(action string, err error, proxy string) error {
+	if proxy == "" {
+		return fmt.Errorf("%s失败：无法连接 GitHub（直连，可在设置中配置代理）：%w", action, err)
+	}
+	return fmt.Errorf("%s失败：无法连接 GitHub（经代理 %s）：%w", action, maskProxy(proxy), err)
 }
 
 // describeGitHubError 把网络错误翻译成设置页能读懂的原因。
