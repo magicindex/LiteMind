@@ -23,7 +23,7 @@ B285F9F87469D95710C67D8F9417409C602D44B4B4D6CF42AB107DFF4DB193BD
 飞牛 fnOS 安装包：
 
 ```text
-FE4288C8B98CDDBFFBBD516F9A0A54284B07B6A267008ECF2BD3ED711EECDB68
+1640F26EA3F4993F4571E2629B5A2B82FDFFA93A40456B97CA01D46B5A1CC8D3
 ```
 
 ## 主要功能
@@ -139,11 +139,14 @@ $env:CGO_ENABLED = '0'
 go -C server build -trimpath -ldflags '-s -w' -o ../packaging/litemind/app/litemind-server .
 ```
 
-将 `packaging/litemind` 上传到安装了 `fnpack` 的 fnOS 环境后执行：
+将 `packaging/litemind` 上传到安装了 `fnpack` 的 fnOS 环境后执行（首次需先导入飞牛开发者中心下发的证书与私钥）：
 
 ```sh
-fnpack build --nosign
+fnpack cert import -key ./developer.key -crt ./developer.crt
+fnpack build
 ```
+
+`fnpack build` 会使用已导入的开发者证书自动签名，上传飞牛开发者中心必须使用签名包；`--nosign` 仅供本地调试，签名缺失会被拒绝并提示「安装文件缺少可信签名信息」。
 
 ## 目录结构
 
