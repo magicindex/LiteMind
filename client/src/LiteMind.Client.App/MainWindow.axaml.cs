@@ -1407,6 +1407,11 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void OnSponsorClick(object? sender, RoutedEventArgs e)
+    {
+        await new SponsorWindow().ShowDialog(this);
+    }
+
     private void AppendLog(string message)
     {
         _lastLogLine = message; // 随心跳上报，管理端项目卡片实时显示最新日志

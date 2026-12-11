@@ -57,6 +57,12 @@ var setupHTML []byte
 //go:embed web/icon.png
 var iconPNG []byte
 
+//go:embed web/sponsor-wechat.png
+var sponsorWechatPNG []byte
+
+//go:embed web/sponsor-alipay.png
+var sponsorAlipayPNG []byte
+
 const forbiddenHTML = `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>需要管理员权限 - 弱机智能</title>
@@ -1020,6 +1026,15 @@ func (a *App) handleIcon(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	_, _ = w.Write(iconPNG)
+}
+
+// handleSponsorQR 输出赞助页的收款二维码图片（微信 / 支付宝各一张，构建时内嵌）。
+func (a *App) handleSponsorQR(data []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(data)
+	}
 }
 
 const (
@@ -2549,6 +2564,8 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", app.handleHealth)
 	mux.HandleFunc("GET /icon.png", app.handleIcon)
+	mux.HandleFunc("GET /sponsor-wechat.png", app.handleSponsorQR(sponsorWechatPNG))
+	mux.HandleFunc("GET /sponsor-alipay.png", app.handleSponsorQR(sponsorAlipayPNG))
 	mux.HandleFunc("GET /download/client", app.authAPI(app.handleClientDownload))
 	mux.HandleFunc("GET /api/client-packages", app.authAPI(app.handleListClientPackages))
 	mux.HandleFunc("POST /api/client-packages/pull", app.authAdmin(app.handlePullClientPackage))

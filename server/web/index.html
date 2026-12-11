@@ -207,6 +207,17 @@ tr:last-child td { border-bottom: 0; }
 .about-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 2px 10px; color: var(--muted); font-size: 12px; }
 .about-bar button { border: 0; background: transparent; color: var(--brand); cursor: pointer; font-size: 12px; padding: 4px 6px; border-radius: 6px; }
 .about-bar button:hover { background: var(--brand-soft); }
+.about-actions { display: flex; align-items: center; gap: 4px; }
+.sponsor-methods { display: flex; gap: 14px; flex-wrap: wrap; margin: 14px 0 4px; }
+.sponsor-method { flex: 1 1 210px; padding: 14px; text-align: center; background: var(--surface-muted); border: 1px solid var(--border); border-radius: 12px; }
+.sponsor-method h4 { margin: 0 0 10px; font-size: 13px; }
+.sponsor-method h4:first-child { margin-top: 0; }
+.sponsor-qr { width: auto; max-width: 100%; height: auto; max-height: 210px; border-radius: 10px; background: var(--surface); }
+.sponsor-qr[hidden] { display: none; }
+.sponsor-qr-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 180px; height: 180px; margin: 0 auto; padding: 10px; border: 1px dashed var(--border); border-radius: 10px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.sponsor-qr-fallback[hidden] { display: none; }
+.sponsor-qr-fallback small { font-size: 11px; opacity: .8; }
+.sponsor-method .hint { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
 .about-card { width: min(600px, 100%); max-height: 84vh; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
 .about-card h3 { margin: 0 0 4px; font-size: 16px; }
 .about-version { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
@@ -502,10 +513,16 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 
   <footer class="about-bar">
     <span>弱机智能 LiteMind · 飞牛 fnOS 键鼠自动化 · <span id="footVersion">v0.1.9</span> · GPL-3.0</span>
-    <button id="aboutBtn" type="button">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>
-      软件关于 / 迭代信息
-    </button>
+    <div class="about-actions">
+      <button id="sponsorBtn" type="button">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 5.6a5.2 5.2 0 0 0-7.4 0L12 7l-1.4-1.4a5.2 5.2 0 1 0-7.4 7.4L12 21.4l8.8-8.4a5.2 5.2 0 0 0 0-7.4z"/></svg>
+        赞助我们
+      </button>
+      <button id="aboutBtn" type="button">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>
+        软件关于 / 迭代信息
+      </button>
+    </div>
   </footer>
 
   <div id="sendModal" class="send-modal" hidden>
@@ -585,6 +602,33 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 
       <div class="send-actions">
         <button id="aboutClose" class="ghost small" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="sponsorModal" class="send-modal" hidden>
+    <div class="about-card sponsor-card">
+      <h3>赞助弱机智能</h3>
+      <p class="hint">LiteMind 完全免费开源（GPL-3.0），赞助全部用于服务器与域名、测试设备以及后续开发。赞助完全自愿，不影响任何功能的使用。</p>
+      <div class="sponsor-methods">
+        <div class="sponsor-method">
+          <h4>微信收款码</h4>
+          <img class="sponsor-qr" src="sponsor-wechat.png" alt="微信收款二维码" loading="lazy"
+               onerror="this.hidden=true;this.nextElementSibling.hidden=false" />
+          <div class="sponsor-qr-fallback" hidden>二维码待补充<br /><small>把图片放到 server/web/sponsor-wechat.png</small></div>
+          <p class="hint">打开微信「扫一扫」</p>
+        </div>
+        <div class="sponsor-method">
+          <h4>支付宝收款码</h4>
+          <img class="sponsor-qr" src="sponsor-alipay.png" alt="支付宝收款二维码" loading="lazy"
+               onerror="this.hidden=true;this.nextElementSibling.hidden=false" />
+          <div class="sponsor-qr-fallback" hidden>二维码待补充<br /><small>把图片放到 server/web/sponsor-alipay.png</small></div>
+          <p class="hint">打开支付宝「扫一扫」</p>
+        </div>
+      </div>
+      <p class="hint">扫码后按需输入金额即可。也欢迎在 <a href="https://github.com/magicindex/LiteMind" target="_blank" rel="noopener">GitHub 仓库</a> 提 Issue，告诉我们你希望优先完善的方向。</p>
+      <div class="send-actions">
+        <button id="sponsorClose" class="ghost small" type="button">关闭</button>
       </div>
     </div>
   </div>
@@ -1116,6 +1160,17 @@ document.getElementById('aboutClose').addEventListener('click', () => {
   document.getElementById('aboutModal').hidden = true;
 });
 document.getElementById('aboutModal').addEventListener('click', (event) => {
+  if (event.target === event.currentTarget) {
+    event.currentTarget.hidden = true;
+  }
+});
+document.getElementById('sponsorBtn').addEventListener('click', () => {
+  document.getElementById('sponsorModal').hidden = false;
+});
+document.getElementById('sponsorClose').addEventListener('click', () => {
+  document.getElementById('sponsorModal').hidden = true;
+});
+document.getElementById('sponsorModal').addEventListener('click', (event) => {
   if (event.target === event.currentTarget) {
     event.currentTarget.hidden = true;
   }
