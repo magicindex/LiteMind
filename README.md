@@ -79,7 +79,7 @@ B285F9F87469D95710C67D8F9417409C602D44B4B4D6CF42AB107DFF4DB193BD
 除飞牛 fnOS 外，也可以用 Docker 在群晖、威联通、Linux 服务器或任意支持 Docker 的设备上运行服务端。
 
 1. 下载仓库中的 [docker-compose.yml](docker-compose.yml)，放到任意目录。
-2. 在同目录新建 `.env`，设置管理员密码（不设则默认为 `changeme`，请务必修改）：
+2. 在同目录新建 `.env`，必须设置管理员密码（未设置时 `docker compose up` 会直接报错退出，不会以默认密码启动）：
 
 ```dotenv
 LITEMIND_ADMIN_PASSWORD=你的强密码
@@ -101,7 +101,7 @@ Compose 默认配置说明：
 | 端口 | `7801:7801` | 网页管理端与客户端连接端口 |
 | 数据卷 | `litemind-data` → `/data` | 保存项目、用户、执行记录与在线拉取的客户端安装包 |
 | `LITEMIND_ADMIN_USERNAME` | `admin` | 管理员用户名 |
-| `LITEMIND_ADMIN_PASSWORD` | `changeme` | 管理员密码，首次登录后建议在设置页修改 |
+| `LITEMIND_ADMIN_PASSWORD` | 必填 | 管理员密码，未设置时启动失败；只对首次初始化生效，之后以设置页为准 |
 | `restart` | `unless-stopped` | 开机与异常退出后自动拉起 |
 
 常用运维命令：
