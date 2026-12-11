@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$SkipUpload,
     [switch]$Reinstall
 )
@@ -6,10 +6,19 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module Posh-SSH
 
-$hostName = '192.168.3.201'
-$port = 9527
-$userName = '王耀辉'
-$password = '***REMOVED-CREDENTIAL***'
+# NAS 连接信息从环境变量读取，仓库内不保存任何凭据。
+# 使用前在 PowerShell 中设置：
+#   $env:LITEMIND_NAS_USER     = 'NAS 登录用户名'
+#   $env:LITEMIND_NAS_PASSWORD = 'NAS 登录密码（同时用于 sudo）'
+#   $env:LITEMIND_NAS_HOST     = '192.168.3.201'   # 可选
+#   $env:LITEMIND_NAS_PORT     = '9527'            # 可选
+$hostName = if ($env:LITEMIND_NAS_HOST) { $env:LITEMIND_NAS_HOST } else { '192.168.3.201' }
+$port = if ($env:LITEMIND_NAS_PORT) { [int]$env:LITEMIND_NAS_PORT } else { 9527 }
+$userName = $env:LITEMIND_NAS_USER
+$password = $env:LITEMIND_NAS_PASSWORD
+if ([string]::IsNullOrWhiteSpace($userName) -or [string]::IsNullOrWhiteSpace($password)) {
+    throw '缺少 NAS 凭据：请先设置环境变量 LITEMIND_NAS_USER 和 LITEMIND_NAS_PASSWORD。'
+}
 $secure = ConvertTo-SecureString $password -AsPlainText -Force
 $cred = New-Object System.Management.Automation.PSCredential($userName, $secure)
 
