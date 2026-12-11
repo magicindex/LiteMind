@@ -3,7 +3,7 @@
 **/obj/
 **/publish/
 dist/*
-!dist/LiteMind.Client-2026.12.11.35-win-x64.exe
+!dist/LiteMind.Client-2026.12.11.36-win-x64.exe
 !dist/cyberzero.litemind-0.1.14.fpk
 
 # 服务端编译产物（Windows / Linux 二进制）

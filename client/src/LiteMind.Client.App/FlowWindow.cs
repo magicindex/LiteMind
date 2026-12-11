@@ -33,6 +33,8 @@ public sealed class FlowWindow : Window
     private bool _running;
     private VirtualCursorWindow? _virtualPicker;
     private StepDoc? _clipboard;
+    /// <summary>已展开「详情」的卡片（按节点 Id 记录），与服务器端编辑器的详情展开状态一致。</summary>
+    private readonly HashSet<string> _expanded = new();
     /// <summary>拖拽积木刚结束的时间点，用于忽略紧随其后的按钮点击，避免重复插入。</summary>
     private long _suppressToolboxClickUntil;
     private const string StepDragFormat = "litemind/step-type";
@@ -64,7 +66,7 @@ public sealed class FlowWindow : Window
         };
         var hint = new TextBlock
         {
-            Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标。拖动节点拾取时「按下=起点、移动后松开=终点」自动记录位移；快捷键可点「拾取」直接按组合键录入。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。积木箱的积木可点击插入，也可直接拖到列表中的目标位置。",
+            Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标。卡片右下角依次是启用、找图、复制、删除、详情，与浏览器端编辑器一致。拖动节点拾取时「按下=起点、移动后松开=终点」自动记录位移；快捷键可点「拾取」直接按组合键录入。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。积木箱的积木可点击插入，也可直接拖到列表中的目标位置。",
             FontSize = 12,
             Margin = new Thickness(0, 4, 0, 10),
             TextWrapping = TextWrapping.Wrap,
@@ -391,6 +393,10 @@ public sealed class FlowWindow : Window
         content.Children.Add(mainRow);
         content.Children.Add(summary);
         content.Children.Add(BuildBottomRow(step, index, summary));
+        if (_expanded.Contains(StepKey(step, index)))
+        {
+            content.Children.Add(BuildDetails(step));
+        }
 
         // 左侧信息栏：流程编号 + 本卡时长 + 累计时长，后面用竖线分隔内容。
         var cumulativeMs = 0;
@@ -454,6 +460,8 @@ public sealed class FlowWindow : Window
             CornerRadius = new CornerRadius(9),
             Padding = new Thickness(7),
             Margin = new Thickness(0, 0, 0, 4),
+            // 与服务器端一致：停用的卡片整体变淡，执行时会被跳过。
+            Opacity = step.Enabled ? 1 : 0.55,
             Child = grid,
             ContextMenu = BuildMenu(step, index)
         };
@@ -510,6 +518,209 @@ public sealed class FlowWindow : Window
             SetStatus($"#{index + 1} 找图定位已{(on ? "关闭" : "开启")}，点击保存后生效。");
         };
         return button;
+    }
+
+    /// <summary>卡片右下角操作区：启用 → 找图 → 复制 → 删除 → 详情，顺序与服务器端编辑器一致。</summary>
+    private Control BuildActions(StepDoc step, int index)
+    {
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var enabled = step.Enabled;
+        var power = MakeMiniButton(
+            "M12,3 V12 M18.4,6.6 A9,9 0 1 1 5.6,6.6",
+            enabled ? "卡片状态：已启用（点击停用，执行时跳过本卡片）" : "卡片状态：已停用（点击启用）",
+            enabled ? "#12A56B" : "#9AA6A0",
+            enabled);
+        power.Click += (_, _) => ToggleStepEnabled(step, index);
+        actions.Children.Add(power);
+
+        if (step.Type is "click" or "drag")
+        {
+            actions.Children.Add(BuildFindImageToggle(step, index));
+        }
+
+        var duplicate = MakeMiniButton(
+            "M8,4 H17 A2,2 0 0 1 19,6 V15 M5,8 H14 A2,2 0 0 1 16,10 V19 A2,2 0 0 1 14,21 H5 A2,2 0 0 1 3,19 V10 A2,2 0 0 1 5,8",
+            "复制卡片：在当前卡片后面插入一份副本",
+            "#5C6B63");
+        duplicate.Click += (_, _) => DuplicateStep(index);
+        actions.Children.Add(duplicate);
+
+        var remove = MakeMiniButton("M6,6 L18,18 M18,6 L6,18", "删除卡片（删除前需确认）", "#C0392B");
+        remove.Click += async (_, _) => await DeleteStepConfirmedAsync(index);
+        actions.Children.Add(remove);
+
+        var expanded = _expanded.Contains(StepKey(step, index));
+        var details = new Button
+        {
+            Content = expanded ? "收起" : "详情",
+            Height = 24,
+            MinHeight = 0,
+            FontSize = 11,
+            Padding = new Thickness(8, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        details.Classes.Add("btn");
+        details.Classes.Add("btn-ghost");
+        ToolTip.SetTip(details, "展开或收起卡片详情（定位方式、窗口信息、找图参考、错误处理）");
+        details.Click += (_, _) => ToggleDetails(step, index);
+        actions.Children.Add(details);
+
+        return actions;
+    }
+
+    /// <summary>生成 24×24 的小图标按钮，与卡片右下角操作区的尺寸保持一致。</summary>
+    private static Button MakeMiniButton(string data, string tooltip, string stroke, bool on = false)
+    {
+        var icon = new Avalonia.Controls.Shapes.Path
+        {
+            Data = Geometry.Parse(data),
+            Stroke = new SolidColorBrush(Color.Parse(stroke)),
+            StrokeThickness = 2,
+            StrokeLineCap = PenLineCap.Round,
+            Width = 13,
+            Height = 13,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var button = new Button
+        {
+            Content = icon,
+            Width = 24,
+            Height = 24,
+            MinWidth = 0,
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(on ? Colors.White : Color.Parse("#F2F5F3")),
+            BorderBrush = new SolidColorBrush(on ? Color.Parse("#BFE4D3") : Color.Parse("#DDE5E0")),
+            BorderThickness = new Thickness(1),
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        ToolTip.SetTip(button, tooltip);
+        return button;
+    }
+
+    private string StepKey(StepDoc step, int index)
+        => string.IsNullOrEmpty(step.Id) ? "idx:" + index : step.Id;
+
+    /// <summary>启用/停用卡片：停用后执行与步进都会跳过，与服务器端「启用」开关一致。</summary>
+    private void ToggleStepEnabled(StepDoc step, int index)
+    {
+        step.Enabled = !step.Enabled;
+        RenderBlocks();
+        SetStatus(step.Enabled
+            ? $"已启用 #{index + 1}，点击保存后生效。"
+            : $"已停用 #{index + 1}（执行时跳过），点击保存后生效。");
+    }
+
+    /// <summary>复制卡片：副本紧跟在当前卡片后面，与服务器端「复制卡片」一致。</summary>
+    private void DuplicateStep(int index)
+    {
+        if (index < 0 || index >= _project.Steps.Count)
+        {
+            return;
+        }
+        var copy = CloneStep(_project.Steps[index]);
+        copy.Id = "n" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var insert = index + 1;
+        _project.Steps.Insert(insert, copy);
+        _selected = insert;
+        RenderBlocks();
+        SetStatus($"已复制卡片到 #{insert + 1}，点击保存后生效。");
+    }
+
+    /// <summary>删除卡片前二次确认，与服务器端一致；确认后点击保存才真正生效。</summary>
+    private async Task DeleteStepConfirmedAsync(int index)
+    {
+        if (index < 0 || index >= _project.Steps.Count)
+        {
+            return;
+        }
+        var step = _project.Steps[index];
+        var confirm = new ConfirmWindow(
+            "删除卡片",
+            $"确定删除卡片 {index + 1}「{StepTypeLabel(step)}」吗？删除后需点击保存才会生效。",
+            "删除");
+        if (await confirm.ShowDialog<bool>(this))
+        {
+            DeleteStep(index);
+        }
+    }
+
+    private void ToggleDetails(StepDoc step, int index)
+    {
+        var key = StepKey(step, index);
+        if (!_expanded.Remove(key))
+        {
+            _expanded.Add(key);
+        }
+        RenderBlocks();
+    }
+
+    /// <summary>详情区：展示定位方式、窗口信息、找图参考与错误处理，与服务器端卡片详情保持一致。</summary>
+    private Control BuildDetails(StepDoc step)
+    {
+        var muted = new SolidColorBrush(Color.Parse("#66756D"));
+        var rows = new StackPanel { Spacing = 2 };
+        void Line(string label, string value)
+        {
+            rows.Children.Add(new TextBlock
+            {
+                FontSize = 11,
+                Foreground = muted,
+                TextWrapping = TextWrapping.Wrap,
+                Text = label + "：" + (string.IsNullOrWhiteSpace(value) ? "—" : value)
+            });
+        }
+
+        var locator = step.Locator;
+        var windowMode = locator?.Mode == "window";
+        Line("定位方式", windowMode ? "窗口相对" : "绝对坐标");
+        if (windowMode)
+        {
+            Line("窗口标题", locator?.Window?.TitleRegex ?? "");
+            if (!string.IsNullOrWhiteSpace(locator?.Window?.ClassName))
+            {
+                Line("窗口类名", locator!.Window!.ClassName);
+            }
+            if (!string.IsNullOrWhiteSpace(locator?.Window?.Process))
+            {
+                Line("进程名", locator!.Window!.Process);
+            }
+            Line("窗口偏移", $"{locator.Offset?.Dx ?? 0}, {locator.Offset?.Dy ?? 0}");
+        }
+        else
+        {
+            Line("绝对坐标", $"{locator?.Absolute?.X ?? 0}, {locator?.Absolute?.Y ?? 0}");
+        }
+        var template = GetString(step.Params, "template", "");
+        Line("找图参考", string.IsNullOrEmpty(template) ? "未录制参考图" : "已保存参考图，执行时自动校正落点");
+        var onError = step.OnError;
+        if (onError != null)
+        {
+            Line("错误处理", onError.Action == "retry"
+                ? $"重试 {onError.Count} 次，间隔 {onError.IntervalMs} ms"
+                : "停止执行");
+        }
+
+        return new Border
+        {
+            Margin = new Thickness(0, 6, 0, 0),
+            Padding = new Thickness(8, 6),
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(Color.Parse("#F7FAF8")),
+            BorderBrush = new SolidColorBrush(Color.Parse("#E5ECE8")),
+            BorderThickness = new Thickness(1),
+            Child = rows
+        };
     }
 
     /// <summary>只执行当前选中的卡片，用于手工验证单个动作。</summary>
@@ -1005,7 +1216,7 @@ public sealed class FlowWindow : Window
     }
 
     /// <summary>延时执行：加减按钮内嵌在边框右侧、上下排列，与服务器端一致。</summary>
-    /// <summary>卡片底行：左侧延时执行，右侧操作按钮（找图开关，后续按钮也加这里），压缩卡片高度。</summary>
+    /// <summary>卡片底行：左侧延时执行，右侧操作按钮（启用 → 找图 → 复制 → 删除 → 详情），与服务器端编辑器一致。</summary>
     private Control BuildBottomRow(StepDoc step, int index, TextBlock summary)
     {
         var grid = new Grid
@@ -1016,14 +1227,11 @@ public sealed class FlowWindow : Window
         var delay = BuildDelayRow(step, summary);
         delay.Margin = new Thickness(0);
         grid.Children.Add(delay);
-        if (step.Type is "click" or "drag")
-        {
-            var toggle = BuildFindImageToggle(step, index);
-            Grid.SetColumn(toggle, 1);
-            toggle.VerticalAlignment = VerticalAlignment.Center;
-            toggle.Margin = new Thickness(8, 0, 0, 0);
-            grid.Children.Add(toggle);
-        }
+        var actions = BuildActions(step, index);
+        Grid.SetColumn(actions, 1);
+        actions.VerticalAlignment = VerticalAlignment.Center;
+        actions.Margin = new Thickness(8, 0, 0, 0);
+        grid.Children.Add(actions);
         return grid;
     }
 
