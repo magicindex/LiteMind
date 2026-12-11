@@ -114,7 +114,7 @@ docker compose down         # 停止（数据保留在 litemind-data 卷）
 
 > 客户端安装包不打包进镜像，服务端会从 GitHub Releases 在线拉取并存入 `/data/client`，因此首次进入「客户端」页需要可访问 GitHub。
 
-> 镜像托管在 GitHub Container Registry（`ghcr.io`）。若 `docker compose up -d` 提示 `unauthorized`，说明该镜像当前未公开：可在 GitHub 的 Packages 设置中将其改为 Public，或先执行 `docker login ghcr.io`（用户名填 GitHub 账号，密码填具备 `read:packages` 权限的 Personal Access Token）再启动。
+> 镜像托管在 GitHub Container Registry（`ghcr.io`）且已公开，可直接 `docker pull`，无需先 `docker login`。
 
 > 执行自动化前请先确认目标窗口和操作内容，避免误操作。执行期间可随时按 `Esc` 停止。
 
