@@ -34,7 +34,7 @@ public sealed class SponsorWindow : Window
 
         var intro = new TextBlock
         {
-            Text = "LiteMind 完全免费开源（GPL-3.0），赞助全部用于服务器与域名、测试设备以及后续开发。赞助完全自愿，不影响任何功能的使用。",
+            Text = "软件永久免费，无广告。赞助完全自愿，付不付费都不影响你继续使用全部功能。",
             FontSize = 12,
             Margin = new Thickness(0, 8, 0, 0),
             TextWrapping = TextWrapping.Wrap,
@@ -57,7 +57,7 @@ public sealed class SponsorWindow : Window
 
         var note = new TextBlock
         {
-            Text = "扫码后按需输入金额即可。若二维码图片尚未替换，请把收款码保存为 Assets/sponsor-wechat.png 与 Assets/sponsor-alipay.png 后重新打包。",
+            Text = "扫码后按需输入金额即可，感谢支持。",
             FontSize = 11,
             Margin = new Thickness(0, 12, 0, 0),
             TextWrapping = TextWrapping.Wrap,
@@ -115,8 +115,8 @@ public sealed class SponsorWindow : Window
             stack.Children.Add(new Image
             {
                 Source = image,
-                Width = 150,
-                MaxHeight = 205,
+                Width = 138,
+                MaxHeight = 178,
                 Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center
             });

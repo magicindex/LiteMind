@@ -208,16 +208,17 @@ tr:last-child td { border-bottom: 0; }
 .about-bar button { border: 0; background: transparent; color: var(--brand); cursor: pointer; font-size: 12px; padding: 4px 6px; border-radius: 6px; }
 .about-bar button:hover { background: var(--brand-soft); }
 .about-actions { display: flex; align-items: center; gap: 4px; }
-.sponsor-methods { display: flex; gap: 14px; flex-wrap: wrap; margin: 14px 0 4px; }
-.sponsor-method { flex: 1 1 210px; padding: 14px; text-align: center; background: var(--surface-muted); border: 1px solid var(--border); border-radius: 12px; }
-.sponsor-method h4 { margin: 0 0 10px; font-size: 13px; }
+.sponsor-card { padding: 18px; }
+.sponsor-methods { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0 2px; }
+.sponsor-method { flex: 1 1 200px; padding: 12px; text-align: center; background: var(--surface-muted); border: 1px solid var(--border); border-radius: 12px; }
+.sponsor-method h4 { margin: 0 0 8px; font-size: 13px; }
 .sponsor-method h4:first-child { margin-top: 0; }
-.sponsor-qr { width: auto; max-width: 100%; height: auto; max-height: 210px; border-radius: 10px; background: var(--surface); }
+.sponsor-qr { width: auto; max-width: 100%; height: auto; max-height: 168px; border-radius: 10px; background: var(--surface); }
 .sponsor-qr[hidden] { display: none; }
-.sponsor-qr-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 180px; height: 180px; margin: 0 auto; padding: 10px; border: 1px dashed var(--border); border-radius: 10px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.sponsor-qr-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 140px; height: 168px; margin: 0 auto; padding: 10px; border: 1px dashed var(--border); border-radius: 10px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .sponsor-qr-fallback[hidden] { display: none; }
 .sponsor-qr-fallback small { font-size: 11px; opacity: .8; }
-.sponsor-method .hint { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+.sponsor-method .hint { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 .about-card { width: min(600px, 100%); max-height: 84vh; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
 .about-card h3 { margin: 0 0 4px; font-size: 16px; }
 .about-version { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
@@ -609,7 +610,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   <div id="sponsorModal" class="send-modal" hidden>
     <div class="about-card sponsor-card">
       <h3>赞助弱机智能</h3>
-      <p class="hint">LiteMind 完全免费开源（GPL-3.0），赞助全部用于服务器与域名、测试设备以及后续开发。赞助完全自愿，不影响任何功能的使用。</p>
+      <p class="hint">软件永久免费，无广告。赞助完全自愿，付不付费都不影响你继续使用全部功能。</p>
       <div class="sponsor-methods">
         <div class="sponsor-method">
           <h4>微信收款码</h4>
@@ -626,7 +627,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
           <p class="hint">打开支付宝「扫一扫」</p>
         </div>
       </div>
-      <p class="hint">扫码后按需输入金额即可。也欢迎在 <a href="https://github.com/magicindex/LiteMind" target="_blank" rel="noopener">GitHub 仓库</a> 提 Issue，告诉我们你希望优先完善的方向。</p>
+      <p class="hint">扫码后按需输入金额即可，感谢支持。</p>
       <div class="send-actions">
         <button id="sponsorClose" class="ghost small" type="button">关闭</button>
       </div>
