@@ -217,6 +217,30 @@ func (s *logStore) List(f logFilter) ([]LogEntry, int) {
 	return matched[start:end], total
 }
 
+// clientPresenceStates 返回每个客户端最近一次上下线记录，true 表示离线、false 表示在线。
+// 用于服务重启后恢复状态，避免同一段离线被重复记录。
+func (s *logStore) clientPresenceStates() map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	states := make(map[string]bool)
+	for i := len(s.entries) - 1; i >= 0; i-- {
+		entry := s.entries[i]
+		if entry.ClientID == "" {
+			continue
+		}
+		if _, known := states[entry.ClientID]; known {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(entry.Message, "客户端离线"):
+			states[entry.ClientID] = true
+		case strings.HasPrefix(entry.Message, "客户端上线"):
+			states[entry.ClientID] = false
+		}
+	}
+	return states
+}
+
 func (s *logStore) runRetentionCleaner() {
 	ticker := time.NewTicker(24 * time.Hour)
 	defer ticker.Stop()

@@ -33,6 +33,8 @@ public partial class MainWindow : Window
     private List<StepDoc> _lastRecording = new();
     private CancellationTokenSource? _runCts;
     private System.Threading.Timer? _heartbeatTimer;
+    private int _heartbeatBusy;
+    private long _heartbeatDueTicks;
     private System.Threading.Timer? _assignmentTimer;
     private int _promptOpen;
     private bool _recording;
@@ -44,6 +46,8 @@ public partial class MainWindow : Window
     private int _runTotalLoops;
     private int _runCurrentLoop;
     private string _currentStepName = "";
+    private string _lastLogLine = "";
+    private string? _activeAssignmentId;
     private TrayIcon? _tray;
     private bool _exiting;
     private bool _mini;
@@ -360,15 +364,60 @@ public partial class MainWindow : Window
     private void StartHeartbeat()
     {
         _heartbeatTimer?.Dispose();
+        Interlocked.Exchange(ref _heartbeatDueTicks, 0);
         _heartbeatTimer = new System.Threading.Timer(async _ =>
         {
-            if (_server == null)
+            // async Timer 回调可能跨周期重叠；同一时间只允许一个心跳请求。
+            if (Interlocked.Exchange(ref _heartbeatBusy, 1) == 1)
             {
                 return;
             }
             try
             {
-                await _server.HeartbeatAsync(CancellationToken.None);
+                var server = _server;
+                if (server == null)
+                {
+                    return;
+                }
+                var aid = _activeAssignmentId;
+                var nowTicks = DateTime.UtcNow.Ticks;
+                if (nowTicks < Interlocked.Read(ref _heartbeatDueTicks))
+                {
+                    return;
+                }
+                // 执行中 2 秒一次，确保管理端停止及时生效；空闲仍保持 10 秒一次。
+                var interval = aid == null ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(2);
+                Interlocked.Exchange(ref _heartbeatDueTicks, DateTime.UtcNow.Add(interval).Ticks);
+                string? stepLabel = null;
+                if (aid != null)
+                {
+                    // 优先上报最新执行日志（管理端小卡片实时显示）；没有日志时退回步骤描述。
+                    var log = _lastLogLine;
+                    if (!string.IsNullOrWhiteSpace(log))
+                    {
+                        stepLabel = log;
+                    }
+                    else
+                    {
+                        var name = _currentStepName;
+                        stepLabel = $"循环 {_runCurrentLoop}/{_runTotalLoops} · {(string.IsNullOrWhiteSpace(name) ? "准备中" : name)}";
+                    }
+                }
+                var cancelIds = await server.HeartbeatAsync(CancellationToken.None, aid, _runCurrentLoop, stepLabel);
+                // 管理端点击「停止」：取消当前远程流程，效果等同按 Esc。
+                if (aid != null && cancelIds.Contains(aid))
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        // 网络回调可能晚于任务收尾，旧任务的取消指令不能影响下一次执行。
+                        if (_activeAssignmentId != aid)
+                        {
+                            return;
+                        }
+                        AppendLog("收到管理端停止指令，正在停止当前流程…");
+                        _runCts?.Cancel();
+                    });
+                }
                 Dispatcher.UIThread.Post(() =>
                 {
                     // 网络恢复：从“连接失败”切回绿色已连接；执行中不覆盖其状态。
@@ -390,7 +439,11 @@ public partial class MainWindow : Window
                     }
                 });
             }
-        }, null, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+            finally
+            {
+                Interlocked.Exchange(ref _heartbeatBusy, 0);
+            }
+        }, null, TimeSpan.Zero, TimeSpan.FromSeconds(1));
     }
 
     private async Task RefreshProjectsAsync()
@@ -774,7 +827,7 @@ public partial class MainWindow : Window
     /// <summary>N 键快捷键：主窗口聚焦且非录制、非文本输入时，触发“新建录制”。</summary>
     private void OnMainWindowKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.N && !_recording && e.Source is not TextBox)
+        if (e.Key == Key.N && (e.KeyModifiers & KeyModifiers.Control) != 0 && !_recording && e.Source is not TextBox)
         {
             OnClearRecordingClick(null, new RoutedEventArgs());
             e.Handled = true;
@@ -949,13 +1002,13 @@ public partial class MainWindow : Window
             AppendLog($"收到远程任务「{assignment.ProjectName}」，循环 {assignment.Loops} 次，将在 10 秒后自动执行（可在弹窗点「忽略」或按 Esc 取消）。");
         }
         var prompt = new AssignmentPromptWindow(assignment.ProjectName, assignment.Loops, _settings.AutoAcceptTasks ? 10 : null);
-        prompt.Accepted += () => _ = AcceptAssignmentAsync(assignment);
+        prompt.Accepted += automatic => _ = AcceptAssignmentAsync(assignment, automatic);
         prompt.Declined += () => _ = DeclineAssignmentAsync(assignment);
         prompt.Closed += (_, _) => Interlocked.Exchange(ref _promptOpen, 0);
         prompt.Show();
     }
 
-    private async Task AcceptAssignmentAsync(AssignmentDoc assignment)
+    private async Task AcceptAssignmentAsync(AssignmentDoc assignment, bool automatic)
     {
         var server = _server;
         if (server == null)
@@ -964,7 +1017,7 @@ public partial class MainWindow : Window
         }
         try
         {
-            await server.AckAssignmentAsync(assignment.Id, "accepted", CancellationToken.None);
+            await server.AckAssignmentAsync(assignment.Id, "accepted", CancellationToken.None, automatic ? "auto" : "manual");
         }
         catch (Exception ex)
         {
@@ -1042,6 +1095,13 @@ public partial class MainWindow : Window
         _runTotalLoops = loops;
         _runCurrentLoop = 0;
         _currentStepName = "";
+        _lastLogLine = "";
+        _activeAssignmentId = assignmentId;
+        if (assignmentId != null)
+        {
+            // 远程任务开始时立即唤醒心跳，后续每 2 秒领取一次管理端停止指令。
+            Interlocked.Exchange(ref _heartbeatDueTicks, 0);
+        }
         _runCts = new CancellationTokenSource();
         _hooks.ExecutionActive = true;
         _miniByExecution = EnterMiniMode();
@@ -1060,7 +1120,7 @@ public partial class MainWindow : Window
                 AppendLog,
                 step =>
                 {
-                    _currentStepName = step.Name ?? "";
+                    _currentStepName = string.IsNullOrWhiteSpace(step.Name) ? step.Type : step.Name;
                     Dispatcher.UIThread.Post(UpdateExecutionMiniText);
                 },
                 matcher: _matcher,
@@ -1104,7 +1164,27 @@ public partial class MainWindow : Window
                 ExitMiniMode();
                 SetStatusText(StatusText.Text ?? (_server == null ? "单机模式 · 空闲" : "已连接 · 空闲"));
             }
+            // 远程任务兜底：ESC 取消或异常退出时确保服务器端 Assignment 状态同步，
+            // 避免任务永远卡在 accepted/running 导致管理端显示"进行中"。
+            // 注意：Execution 用 "completed"，Assignment 用 "done"，需要映射。
+            if (assignmentId != null && _server != null)
+            {
+                var assignmentStatus = executionStatus switch
+                {
+                    "completed" => "done",
+                    _ => executionStatus
+                };
+                try
+                {
+                    await _server.AckAssignmentAsync(assignmentId, assignmentStatus, CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    AppendLocalLog($"Assignment 状态回传失败（{assignmentStatus}）：{ex.Message}");
+                }
+            }
             _executionReporter = null;
+            _activeAssignmentId = null;
             if (reporter != null)
             {
                 try
@@ -1329,6 +1409,7 @@ public partial class MainWindow : Window
 
     private void AppendLog(string message)
     {
+        _lastLogLine = message; // 随心跳上报，管理端项目卡片实时显示最新日志
         _executionReporter?.Log(message);
         AppendLocalLog(message);
     }

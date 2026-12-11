@@ -99,8 +99,16 @@ func newExecutionTestEnv(t *testing.T) *executionTestEnv {
 	mux.HandleFunc("POST /api/client/executions/{id}/logs", app.authClient(app.handleClientExecutionLogs))
 	mux.HandleFunc("POST /api/client/executions/{id}/finish", app.authClient(app.handleClientFinishExecution))
 	mux.HandleFunc("POST /api/client/assignments/{id}/ack", app.authClient(app.handleClientAckAssignment))
+	mux.HandleFunc("GET /download/client", app.authAPI(app.handleClientDownload))
+	mux.HandleFunc("GET /api/client-packages", app.authAPI(app.handleListClientPackages))
+	mux.HandleFunc("POST /api/client-packages/pull", app.authAdmin(app.handlePullClientPackage))
+	mux.HandleFunc("GET /api/client-packages/{name}/download", app.authAPI(app.handleDownloadClientPackage))
+	mux.HandleFunc("DELETE /api/client-packages/{name}", app.authAdmin(app.handleDeleteClientPackage))
 	mux.HandleFunc("GET /api/executions", app.authAPI(app.handleListExecutions))
 	mux.HandleFunc("GET /api/executions/{id}", app.authAPI(app.handleGetExecution))
+	mux.HandleFunc("DELETE /api/projects/{id}", app.authAPI(app.handleDeleteProject))
+	mux.HandleFunc("POST /api/client/heartbeat", app.handleHeartbeat)
+	mux.HandleFunc("POST /api/assignments/{id}/stop", app.authAPI(app.handleStopAssignment))
 	return &executionTestEnv{
 		app:          app,
 		mux:          mux,
@@ -566,5 +574,273 @@ func TestExecutionLogLimitAndAssignmentFinalStatuses(t *testing.T) {
 		env.app.store.mu.Unlock()
 		w := env.request(t, http.MethodPost, "/api/client/assignments/"+assignment.ID+"/ack", env.aliceToken, "", map[string]any{"status": status})
 		requireExecutionStatus(t, w, http.StatusOK)
+	}
+}
+
+func TestAssignmentAckConfirmMode(t *testing.T) {
+	env := newExecutionTestEnv(t)
+	for _, mode := range []string{"manual", "auto"} {
+		assignment := &Assignment{ID: "assignment-confirm-" + mode, ProjectID: env.aliceProject.ID, ClientID: env.aliceClient.ID, Status: "pending"}
+		env.app.store.mu.Lock()
+		env.app.store.state.Assignments = append(env.app.store.state.Assignments, assignment)
+		env.app.store.mu.Unlock()
+
+		w := env.request(t, http.MethodPost, "/api/client/assignments/"+assignment.ID+"/ack", env.aliceToken, "", map[string]any{"status": "accepted", "mode": mode})
+		requireExecutionStatus(t, w, http.StatusOK)
+		env.app.store.mu.Lock()
+		got := assignment.ConfirmMode
+		env.app.store.mu.Unlock()
+		if got != mode {
+			t.Fatalf("确认方式 = %q，期望 %q", got, mode)
+		}
+	}
+}
+
+func TestClientPackageListDownloadDelete(t *testing.T) {
+	clientDir := t.TempDir()
+	t.Setenv("LITEMIND_CLIENT_DIR", clientDir)
+	env := newExecutionTestEnv(t)
+	name := "LiteMind.Client-2026.12.11.33-win-x64.exe"
+	content := []byte("test-client-package")
+	if err := os.WriteFile(filepath.Join(clientDir, name), content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	w := env.request(t, http.MethodGet, "/api/client-packages", "", "alice-session", nil)
+	requireExecutionStatus(t, w, http.StatusOK)
+	var listed struct {
+		Packages []clientPackageInfo `json:"packages"`
+		Pull     clientPullStatus    `json:"pull"`
+	}
+	decodeExecutionResponse(t, w, &listed)
+	if len(listed.Packages) != 1 || listed.Packages[0].Name != name || listed.Packages[0].Version != "2026.12.11.33" {
+		t.Fatalf("客户端列表不正确: %+v", listed.Packages)
+	}
+	if listed.Pull.Status != "idle" {
+		t.Fatalf("初始拉取状态 = %q，期望 idle", listed.Pull.Status)
+	}
+
+	w = env.request(t, http.MethodGet, "/api/client-packages/"+name+"/download", "", "alice-session", nil)
+	requireExecutionStatus(t, w, http.StatusOK)
+	if !bytes.Equal(w.Body.Bytes(), content) {
+		t.Fatalf("下载内容不一致")
+	}
+	w = env.request(t, http.MethodDelete, "/api/client-packages/"+name, "", "alice-session", nil)
+	requireExecutionStatus(t, w, http.StatusForbidden)
+	w = env.request(t, http.MethodDelete, "/api/client-packages/"+name, "", "admin-session", nil)
+	requireExecutionStatus(t, w, http.StatusOK)
+	if _, err := os.Stat(filepath.Join(clientDir, name)); !os.IsNotExist(err) {
+		t.Fatalf("客户端删除后仍存在: %v", err)
+	}
+	w = env.request(t, http.MethodGet, "/download/client", "", "alice-session", nil)
+	requireExecutionStatus(t, w, http.StatusNotFound)
+}
+
+func TestClientPackageDownloadUsesHighestVersion(t *testing.T) {
+	clientDir := t.TempDir()
+	t.Setenv("LITEMIND_CLIENT_DIR", clientDir)
+	env := newExecutionTestEnv(t)
+	olderName := "LiteMind.Client-2026.12.11.9-win-x64.exe"
+	newerName := "LiteMind.Client-2026.12.11.10-win-x64.exe"
+	if err := os.WriteFile(filepath.Join(clientDir, olderName), []byte("older"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(clientDir, newerName), []byte("newer"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(clientDir, newerName), oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	latestName := "LiteMind.Client-2026.12.11.11-linux-arm64.AppImage"
+	if err := os.WriteFile(filepath.Join(clientDir, latestName), []byte("latest-linux-arm64"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := env.request(t, http.MethodGet, "/download/client", "", "alice-session", nil)
+	requireExecutionStatus(t, w, http.StatusOK)
+	if w.Body.String() != "latest-linux-arm64" {
+		t.Fatalf("默认下载未选择全项目最高版本: %q", w.Body.String())
+	}
+	w = env.request(t, http.MethodGet, "/download/client?platform=windows&arch=x64", "", "alice-session", nil)
+	requireExecutionStatus(t, w, http.StatusOK)
+	if w.Body.String() != "newer" {
+		t.Fatalf("分类下载未选择 Windows x64 最高版本: %q", w.Body.String())
+	}
+	w = env.request(t, http.MethodGet, "/download/client?platform=linux&arch=arm64", "", "alice-session", nil)
+	requireExecutionStatus(t, w, http.StatusOK)
+	if w.Body.String() != "latest-linux-arm64" {
+		t.Fatalf("分类下载未选择 Linux ARM64 最高版本: %q", w.Body.String())
+	}
+	w = env.request(t, http.MethodGet, "/download/client?platform=macos&arch=arm64", "", "alice-session", nil)
+	requireExecutionStatus(t, w, http.StatusNotFound)
+	w = env.request(t, http.MethodGet, "/download/client?arch=arm64", "", "alice-session", nil)
+	requireExecutionStatus(t, w, http.StatusBadRequest)
+	w = env.request(t, http.MethodGet, "/api/client-packages", "", "alice-session", nil)
+	requireExecutionStatus(t, w, http.StatusOK)
+	var listed struct {
+		Packages []clientPackageInfo `json:"packages"`
+	}
+	decodeExecutionResponse(t, w, &listed)
+	if len(listed.Packages) != 3 || listed.Packages[0].Name != latestName {
+		t.Fatalf("客户端列表未按版本倒序: %+v", listed.Packages)
+	}
+}
+
+func TestClientPackagePlatformNames(t *testing.T) {
+	tests := []struct {
+		name     string
+		platform string
+		arch     string
+	}{
+		{"LiteMind.Client-2026.12.11.33-win-x64.exe", "windows", "x64"},
+		{"LiteMind.Client-2026.12.11.33-macos-arm64.dmg", "macos", "arm64"},
+		{"LiteMind.Client-2026.12.11.33-macos-x64.pkg", "macos", "x64"},
+		{"LiteMind.Client-2026.12.11.33-linux-x64.AppImage", "linux", "x64"},
+		{"LiteMind.Client-2026.12.11.33-linux-arm64.deb", "linux", "arm64"},
+	}
+	for _, test := range tests {
+		platform, arch, version, ok := parseClientPackageName(test.name)
+		if !ok || platform != test.platform || arch != test.arch || version != "2026.12.11.33" {
+			t.Fatalf("解析 %s = %s/%s %s %v", test.name, platform, arch, version, ok)
+		}
+	}
+	if validClientPackageName("LiteMind.Client-2026.12.11.33-linux-x64.exe") {
+		t.Fatal("不应把 Windows exe 识别为 Linux 客户端")
+	}
+}
+
+func TestClientPackagePullLatestAvailable(t *testing.T) {
+	clientDir := t.TempDir()
+	t.Setenv("LITEMIND_CLIENT_DIR", clientDir)
+	env := newExecutionTestEnv(t)
+	name := "LiteMind.Client-2026.12.10.13-win-x64.exe"
+	macName := "LiteMind.Client-2026.12.10.13-macos-arm64.dmg"
+	linuxName := "LiteMind.Client-2026.12.10.13-linux-x64.AppImage"
+	content := bytes.Repeat([]byte{0x5a}, 300000)
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"tag_name": "v0.1.13", "assets": []map[string]any{
+					{"name": "cyberzero.litemind-0.1.13.fpk"},
+					{"name": macName, "size": len(content), "browser_download_url": server.URL + "/client.dmg"},
+				}},
+				{"tag_name": "v0.1.12", "assets": []map[string]any{
+					{"name": name, "size": len(content), "browser_download_url": server.URL + "/client.exe"},
+					{"name": linuxName, "size": len(content), "browser_download_url": server.URL + "/client.AppImage"},
+				}},
+			})
+		case "/client.exe", "/client.dmg", "/client.AppImage":
+			w.Header().Set("Content-Length", fmt.Sprint(len(content)))
+			_, _ = w.Write(content)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	env.app.clientReleaseURL = server.URL + "/releases"
+
+	w := env.request(t, http.MethodPost, "/api/client-packages/pull", "", "admin-session", nil)
+	requireExecutionStatus(t, w, http.StatusAccepted)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		w = env.request(t, http.MethodGet, "/api/client-packages", "", "admin-session", nil)
+		requireExecutionStatus(t, w, http.StatusOK)
+		var listed struct {
+			Packages []clientPackageInfo `json:"packages"`
+			Pull     clientPullStatus    `json:"pull"`
+		}
+		decodeExecutionResponse(t, w, &listed)
+		if listed.Pull.Status == "done" {
+			if listed.Pull.Downloaded != int64(len(content)) || listed.Pull.Total != int64(len(content)) {
+				t.Fatalf("下载进度不正确: %+v", listed.Pull)
+			}
+			if len(listed.Packages) != 3 {
+				t.Fatalf("拉取后的客户端列表不正确: %+v", listed.Packages)
+			}
+			platforms := map[string]bool{}
+			for _, item := range listed.Packages {
+				platforms[item.Platform] = true
+			}
+			if !platforms["windows"] || !platforms["macos"] || !platforms["linux"] {
+				t.Fatalf("平台信息不完整: %+v", listed.Packages)
+			}
+			break
+		}
+		if listed.Pull.Status == "failed" {
+			t.Fatalf("拉取失败: %s", listed.Pull.Message)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("等待拉取完成超时: %+v", listed.Pull)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for _, fileName := range []string{name, macName, linuxName} {
+		got, err := os.ReadFile(filepath.Join(clientDir, fileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, content) {
+			t.Fatalf("拉取的客户端 %s 内容不一致", fileName)
+		}
+	}
+}
+
+func TestProjectDeleteOwnershipAndAssignments(t *testing.T) {
+	env := newExecutionTestEnv(t)
+	path := "/api/projects/" + env.aliceProject.ID
+
+	w := env.request(t, http.MethodDelete, path, "", "", nil)
+	requireExecutionStatus(t, w, http.StatusUnauthorized)
+	w = env.request(t, http.MethodDelete, path, "", "bob-session", nil)
+	requireExecutionStatus(t, w, http.StatusNotFound)
+	if _, ok := env.app.store.projectFor(env.aliceProject.ID, "alice", false); !ok {
+		t.Fatal("其他用户删除失败后，项目不应丢失")
+	}
+
+	w = env.request(t, http.MethodDelete, path, "", "alice-session", nil)
+	requireExecutionStatus(t, w, http.StatusOK)
+	if _, ok := env.app.store.projectFor(env.aliceProject.ID, "alice", false); ok {
+		t.Fatal("项目删除后仍然可见")
+	}
+	env.app.store.mu.Lock()
+	for _, assignment := range env.app.store.state.Assignments {
+		if assignment.ProjectID == env.aliceProject.ID {
+			env.app.store.mu.Unlock()
+			t.Fatalf("项目关联任务未一并删除: %+v", assignment)
+		}
+	}
+	env.app.store.mu.Unlock()
+	if _, ok := env.app.store.projectFor(env.bobProject.ID, "bob", false); !ok {
+		t.Fatal("删除项目不应影响其他用户项目")
+	}
+}
+
+func TestStopAssignmentSurvivesProgressHeartbeat(t *testing.T) {
+	env := newExecutionTestEnv(t)
+	assignmentID := env.assignment.ID
+	w := env.request(t, http.MethodPost, "/api/client/assignments/"+assignmentID+"/ack", env.aliceToken, "", map[string]any{"status": "accepted", "mode": "manual"})
+	requireExecutionStatus(t, w, http.StatusOK)
+	w = env.request(t, http.MethodPost, "/api/assignments/"+assignmentID+"/stop", "", "alice-session", nil)
+	requireExecutionStatus(t, w, http.StatusOK)
+
+	w = env.request(t, http.MethodPost, "/api/client/heartbeat", env.aliceToken, "", map[string]any{
+		"progress": []map[string]any{{"assignmentId": assignmentID, "currentLoop": 2, "status": "", "currentStep": "仍在执行"}},
+	})
+	requireExecutionStatus(t, w, http.StatusOK)
+	var body struct {
+		Cancel []string `json:"cancel"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("解析心跳响应: %v", err)
+	}
+	if len(body.Cancel) != 1 || body.Cancel[0] != assignmentID {
+		t.Fatalf("停止指令未随进度心跳下发: %+v", body.Cancel)
+	}
+	env.app.store.mu.Lock()
+	defer env.app.store.mu.Unlock()
+	if env.assignment.Status != "canceled" || env.assignment.CurrentLoop != 2 || env.assignment.CurrentStep != "仍在执行" {
+		t.Fatalf("进度心跳破坏了停止状态: %+v", env.assignment)
 	}
 }

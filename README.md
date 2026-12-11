@@ -6,8 +6,8 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 
 
 | 组件 | 当前版本 | 安装包 |
 | --- | --- | --- |
-| Windows 客户端（x64，自包含单文件） | 2026.12.10.13 | [LiteMind.Client-2026.12.10.13-win-x64.exe](dist/LiteMind.Client-2026.12.10.13-win-x64.exe) |
-| 飞牛 fnOS 服务端（x86_64） | 0.1.12 | [cyberzero.litemind-0.1.12.fpk](dist/cyberzero.litemind-0.1.12.fpk) |
+| Windows 客户端（x64，自包含单文件） | 2026.12.11.35 | [LiteMind.Client-2026.12.11.35-win-x64.exe](dist/LiteMind.Client-2026.12.11.35-win-x64.exe) |
+| 飞牛 fnOS 服务端（x86_64） | 0.1.14 | [cyberzero.litemind-0.1.14.fpk](dist/cyberzero.litemind-0.1.14.fpk) |
 
 也可以访问仓库的 [Releases](https://github.com/magicindex/LiteMind/releases) 页面下载已发布版本。
 
@@ -16,13 +16,13 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 
 Windows 客户端：
 
 ```text
-9C69AF0AFE2CC31A3A0FE31FC7884AEC8F0674E507CE44B427A0D4F2F40C8D25
+B285F9F87469D95710C67D8F9417409C602D44B4B4D6CF42AB107DFF4DB193BD
 ```
 
 飞牛 fnOS 安装包：
 
 ```text
-1B117272454CCCFB2A4AC2AD28C9DFE7361D3840A208305CEED169DD5E35609A
+FE4288C8B98CDDBFFBBD516F9A0A54284B07B6A267008ECF2BD3ED711EECDB68
 ```
 
 ## 主要功能
@@ -60,15 +60,15 @@ Windows 客户端：
 
 ### Windows 客户端
 
-1. 下载 `LiteMind.Client-2026.12.10.13-win-x64.exe`（单文件自包含）。
+1. 下载 `LiteMind.Client-2026.12.11.35-win-x64.exe`（单文件自包含）。
 2. 双击运行，无需单独安装 .NET 运行时。
 3. 仅在单机使用时可直接新建或选择本地项目；需要远程任务时，填写服务器地址并连接。
 
-常用快捷键：`F9` 开始/停止录制，`Esc` 停止录制或执行，`N` 新建录制。
+常用快捷键：`F9` 开始/停止录制，`Esc` 停止录制或执行，`Ctrl+N` 新建录制。
 
 ### 飞牛 fnOS 服务端
 
-1. 在飞牛应用中心选择手动安装，上传 `cyberzero.litemind-0.1.12.fpk`。
+1. 在飞牛应用中心选择手动安装，上传 `cyberzero.litemind-0.1.14.fpk`。
 2. 安装完成后，从飞牛桌面打开「弱机智能 LiteMind」。
 3. 服务端默认端口为 `7801`；Windows 客户端连接地址通常为 `http://飞牛IP:7801`。
 4. 在网页管理端创建、编辑并保存项目，再选择在线客户端下发执行。

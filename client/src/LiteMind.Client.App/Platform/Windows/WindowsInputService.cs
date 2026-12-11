@@ -340,12 +340,16 @@ public sealed class WindowsInputService : IDisposable
                 ["durationMs"] = JsonSerializer.SerializeToElement(Math.Clamp(duration, 150, 5000))
             };
             // 拖动起点也采集参考图，回放时可校正整条拖动路径的位置。
-            var dragTemplate = ScreenCapture.CaptureGray(pending.X - 20, pending.Y - 12, 40, 24);
+            // 模板尺寸 80×48（原 40×24 的 4 倍像素）：更大范围纳入按钮结构/边框/非纯色背景，
+            // 避免采集到的模板 90% 都是同一种颜色（如蓝色长条），导致 MAE 评分无法区分。
+            const int tplW = 80;
+            const int tplH = 48;
+            var dragTemplate = ScreenCapture.CaptureGray(pending.X - tplW / 2, pending.Y - tplH / 2, tplW, tplH);
             if (dragTemplate != null)
             {
                 dragParams["template"] = JsonSerializer.SerializeToElement(Convert.ToBase64String(dragTemplate));
-                dragParams["templateW"] = JsonSerializer.SerializeToElement(40);
-                dragParams["templateH"] = JsonSerializer.SerializeToElement(24);
+                dragParams["templateW"] = JsonSerializer.SerializeToElement(tplW);
+                dragParams["templateH"] = JsonSerializer.SerializeToElement(tplH);
             }
             var drag = new StepDoc
             {
@@ -381,15 +385,20 @@ public sealed class WindowsInputService : IDisposable
             parameters["anchor"] = JsonSerializer.SerializeToElement("top-right");
             parameters["rightOffset"] = JsonSerializer.SerializeToElement(rightOffset);
             parameters["topOffset"] = JsonSerializer.SerializeToElement(topOffset);
-            // 右锚点已能精确定位，通用 X 小模板反而可能把点击中心拉偏。
-            parameters["findImage"] = JsonSerializer.SerializeToElement(false);
+            // 锚点只作为搜索中心：仍保留找图，弹窗在页面内挪动时由模板把点击拉回按钮本身；
+            // 找图失败时自动回退到锚点坐标，两者互为兜底。
         }
-        var template = ScreenCapture.CaptureGray(pending.X - 20, pending.Y - 12, 40, 24);
+        // 模板尺寸放大到 80×48（原 40×24 的 4 倍像素）：
+        // 更多像素 → 更高 MAE 评分信噪比；更大范围 → 把按钮边框/相邻文本/背景一起纳入，
+        // 避免整块模板落在蓝色长条这种纯色上，让 MAE 评分完全失去区分力。
+        const int clickTplW = 80;
+        const int clickTplH = 48;
+        var template = ScreenCapture.CaptureGray(pending.X - clickTplW / 2, pending.Y - clickTplH / 2, clickTplW, clickTplH);
         if (template != null)
         {
             parameters["template"] = JsonSerializer.SerializeToElement(Convert.ToBase64String(template));
-            parameters["templateW"] = JsonSerializer.SerializeToElement(40);
-            parameters["templateH"] = JsonSerializer.SerializeToElement(24);
+            parameters["templateW"] = JsonSerializer.SerializeToElement(clickTplW);
+            parameters["templateH"] = JsonSerializer.SerializeToElement(clickTplH);
         }
 
         var step = new StepDoc

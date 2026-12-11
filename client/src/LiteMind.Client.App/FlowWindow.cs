@@ -33,6 +33,9 @@ public sealed class FlowWindow : Window
     private bool _running;
     private VirtualCursorWindow? _virtualPicker;
     private StepDoc? _clipboard;
+    /// <summary>拖拽积木刚结束的时间点，用于忽略紧随其后的按钮点击，避免重复插入。</summary>
+    private long _suppressToolboxClickUntil;
+    private const string StepDragFormat = "litemind/step-type";
 
     public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, WindowsInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<Task<ProjectDoc>>? reloadLocal = null)
     {
@@ -61,7 +64,7 @@ public sealed class FlowWindow : Window
         };
         var hint = new TextBlock
         {
-            Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标。拖动节点拾取时「按下=起点、移动后松开=终点」自动记录位移；快捷键可点「拾取」直接按组合键录入。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。",
+            Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标。拖动节点拾取时「按下=起点、移动后松开=终点」自动记录位移；快捷键可点「拾取」直接按组合键录入。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。积木箱的积木可点击插入，也可直接拖到列表中的目标位置。",
             FontSize = 12,
             Margin = new Thickness(0, 4, 0, 10),
             TextWrapping = TextWrapping.Wrap,
@@ -71,17 +74,106 @@ public sealed class FlowWindow : Window
         header.Children.Add(title);
         header.Children.Add(hint);
 
+        // 积木箱：可插入其他动作卡片（插到当前选中卡片之后；没有选中则追加到末尾）。
+        var toolbox = new WrapPanel { Orientation = Orientation.Horizontal };
+        toolbox.Children.Add(new TextBlock
+        {
+            Text = "积木箱",
+            FontSize = 12,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = new SolidColorBrush(Color.Parse("#66756D")),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 4)
+        });
+        foreach (var (type, label) in new[]
+        {
+            ("click", "点击"),
+            ("drag", "拖动"),
+            ("hotkey", "快捷键"),
+            ("text", "文本"),
+            ("wait", "等待"),
+            ("mouse_home", "归零")
+        })
+        {
+            var tile = new Button
+            {
+                Content = label,
+                Height = 26,
+                FontSize = 12,
+                Padding = new Thickness(10, 0),
+                Margin = new Thickness(0, 0, 6, 4),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Cursor = new Cursor(StandardCursorType.Hand)
+            };
+            tile.Classes.Add("btn");
+            tile.Classes.Add("btn-ghost");
+            ToolTip.SetTip(tile, $"点击插入到选中卡片之后，或直接拖到流程中的目标位置");
+            // 点击插入（保持原行为）；刚拖拽结束时忽略随之而来的点击。
+            tile.Click += (_, _) =>
+            {
+                if (Environment.TickCount64 < _suppressToolboxClickUntil)
+                {
+                    return;
+                }
+                InsertStepOfType(type);
+            };
+            // 拖拽插入：按下后移动超过阈值即开始拖动，可放到流程中任意两张卡片之间。
+            tile.PointerPressed += (_, e) => tile.Tag = e.GetPosition(tile);
+            tile.PointerMoved += async (_, e) =>
+            {
+                if (tile.Tag is not Point start)
+                {
+                    return;
+                }
+                if (!e.GetCurrentPoint(tile).Properties.IsLeftButtonPressed)
+                {
+                    tile.Tag = null;
+                    return;
+                }
+                var now = e.GetPosition(tile);
+                if (Math.Abs(now.X - start.X) + Math.Abs(now.Y - start.Y) < 6)
+                {
+                    return;
+                }
+                tile.Tag = null;
+                var data = new DataObject();
+                data.Set(StepDragFormat, type);
+                await DragDrop.DoDragDrop(e, data, DragDropEffects.Copy);
+                _suppressToolboxClickUntil = Environment.TickCount64 + 350;
+            };
+            tile.PointerReleased += (_, _) => tile.Tag = null;
+            toolbox.Children.Add(tile);
+        }
+        header.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(Color.Parse("#EAF0EC")),
+            BorderBrush = new SolidColorBrush(Color.Parse("#D7E2DB")),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(8, 6, 4, 2),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = toolbox
+        });
+
         var scroll = new ScrollViewer
         {
             Content = _blocks,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
         };
 
+        // 积木箱卡片可直接拖到流程列表的指定位置插入（拖到空白处追加到末尾）。
+        foreach (var target in new Control[] { scroll, _blocks })
+        {
+            DragDrop.SetAllowDrop(target, true);
+            target.AddHandler(DragDrop.DragOverEvent, OnBlocksDragOver);
+            target.AddHandler(DragDrop.DropEvent, OnBlocksDrop);
+        }
+
         // 底部工具条：图标按钮 + 悬浮提示，整合成一排。
-        var run = MakeIconButton("M8,5 L19,12 L8,19 Z", "执行当前选中的动作（仅验证这一步）", "#FFFFFF", primary: true);
+        var run = MakeIconButton("M8,5 L19,12 L8,19 Z", "执行当前选中的动作（仅验证这一步）· F5", "#FFFFFF", primary: true);
         run.Click += async (_, _) => await ExecuteSelectedAsync();
         // 步进：竖杠 + 播放三角，执行当前卡片后自动跳到下一张，便于逐步验证、随时修正。
-        var step = MakeIconButton("M5,4 L5,20 M8,5 L19,12 L8,19 Z", "步进：执行当前卡片后跳到下一张，逐步验证并随时修正", "#FFFFFF", primary: true);
+        var step = MakeIconButton("M5,4 L5,20 M8,5 L19,12 L8,19 Z", "步进：执行当前卡片后跳到下一张，逐步验证并随时修正 · F10", "#FFFFFF", primary: true);
         step.Click += async (_, _) => await StepForwardAsync();
         var pickAbsolute = MakeIconButton("M12,3 A9,9 0 1 0 12,21 A9,9 0 1 0 12,3 M12,7 V17 M7,12 H17", "拾取坐标：记录屏幕上的固定像素位置，窗口移动后位置不变", "#14201A");
         pickAbsolute.Click += (_, _) => PickPoint(false);
@@ -153,6 +245,9 @@ public sealed class FlowWindow : Window
             _virtualPicker = null;
             picker?.Close();
         };
+
+        // 积木流程页快捷键：F5 执行当前动作、F10 步进（与常见调试器习惯一致）。
+        KeyDown += OnWindowKeyDown;
 
         var bottom = new StackPanel();
         bottom.Children.Add(row);
@@ -250,7 +345,7 @@ public sealed class FlowWindow : Window
             Background = new SolidColorBrush(Blend(accent, Colors.White, 0.13)),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(8, 2),
-            Margin = new Thickness(0, 0, 6, 4),
+            Margin = new Thickness(0, 0, 6, 2),
             VerticalAlignment = VerticalAlignment.Center,
             Child = pillText
         };
@@ -260,7 +355,7 @@ public sealed class FlowWindow : Window
             Text = step.Name ?? "",
             Watermark = "节点名称",
             Width = 132,
-            Height = 26,
+            Height = 24,
             MinHeight = 0,
             FontSize = 12,
             FontWeight = FontWeight.SemiBold,
@@ -278,8 +373,8 @@ public sealed class FlowWindow : Window
         var summary = new TextBlock
         {
             Text = Summary(step),
-            FontSize = 11.5,
-            Margin = new Thickness(0, 3, 0, 0),
+            FontSize = 11,
+            Margin = new Thickness(0, 2, 0, 0),
             TextWrapping = TextWrapping.Wrap,
             Foreground = muted
         };
@@ -292,14 +387,63 @@ public sealed class FlowWindow : Window
             mainRow.Children.Add(field);
         }
 
-        var content = new StackPanel();
+        var content = new StackPanel { Margin = new Thickness(8, 0, 0, 0) };
         content.Children.Add(mainRow);
         content.Children.Add(summary);
-        content.Children.Add(BuildDelayRow(step, summary));
+        content.Children.Add(BuildBottomRow(step, index, summary));
 
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        // 左侧信息栏：流程编号 + 本卡时长 + 累计时长，后面用竖线分隔内容。
+        var cumulativeMs = 0;
+        for (var i = 0; i <= index && i < _project.Steps.Count; i++)
+        {
+            cumulativeMs += CardDurationMs(_project.Steps[i]);
+        }
+
+        var meta = new StackPanel
+        {
+            Width = 62,
+            Spacing = 1,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        meta.Children.Add(new TextBlock
+        {
+            Text = $"#{index + 1}",
+            FontSize = 12.5,
+            FontWeight = FontWeight.Bold,
+            Foreground = accentBrush,
+            HorizontalAlignment = HorizontalAlignment.Right
+        });
+        meta.Children.Add(new TextBlock
+        {
+            Text = FormatDuration(CardDurationMs(step)),
+            FontSize = 10.5,
+            Foreground = muted,
+            HorizontalAlignment = HorizontalAlignment.Right
+        });
+        meta.Children.Add(new TextBlock
+        {
+            Text = "共 " + FormatDuration(cumulativeMs),
+            FontSize = 10.5,
+            Foreground = muted,
+            HorizontalAlignment = HorizontalAlignment.Right
+        });
+
+        var metaSeparator = new Border
+        {
+            Width = 1,
+            Background = new SolidColorBrush(Color.Parse("#D8E2DC")),
+            Margin = new Thickness(0, 2, 10, 2),
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*") };
+        grid.Children.Add(meta);
+        Grid.SetColumn(metaSeparator, 1);
+        grid.Children.Add(metaSeparator);
+        Grid.SetColumn(stripe, 2);
         grid.Children.Add(stripe);
-        Grid.SetColumn(content, 1);
+        Grid.SetColumn(content, 3);
         grid.Children.Add(content);
 
         var card = new Border
@@ -308,8 +452,8 @@ public sealed class FlowWindow : Window
             BorderBrush = new SolidColorBrush(selected ? accent : Blend(accent, Color.Parse("#E1E8E4"), 0.35)),
             BorderThickness = new Thickness(selected ? 2 : 1),
             CornerRadius = new CornerRadius(9),
-            Padding = new Thickness(10),
-            Margin = new Thickness(0, 0, 0, 6),
+            Padding = new Thickness(7),
+            Margin = new Thickness(0, 0, 0, 4),
             Child = grid,
             ContextMenu = BuildMenu(step, index)
         };
@@ -324,6 +468,48 @@ public sealed class FlowWindow : Window
             SetStatus($"已选中 #{index + 1} {StepTypeLabel(step)}，可拾取坐标或用当前鼠标位置校准。");
         };
         return card;
+    }
+
+    /// <summary>找图定位开关（放大镜图标）：亮色=按录制模板微调落点，灰色=严格按录制坐标执行。</summary>
+    private Control BuildFindImageToggle(StepDoc step, int index)
+    {
+        var on = GetBool(step.Params, "findImage", true);
+        var color = Color.Parse(on ? "#12A56B" : "#9AA6A0");
+        var icon = new Avalonia.Controls.Shapes.Path
+        {
+            Data = Geometry.Parse("M10.5,4 A6.5,6.5 0 1 1 10.5,17 A6.5,6.5 0 1 1 10.5,4 M15.5,15.6 L20.4,20.5"),
+            Stroke = new SolidColorBrush(color),
+            StrokeThickness = 2,
+            StrokeLineCap = PenLineCap.Round,
+            Stretch = Stretch.Uniform,
+            Width = 13,
+            Height = 13,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var button = new Button
+        {
+            Content = icon,
+            Width = 24,
+            Height = 24,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(on ? Colors.White : Color.Parse("#F2F5F3")),
+            BorderBrush = new SolidColorBrush(on ? Blend(color, Colors.White, 0.45) : Color.Parse("#DDE5E0")),
+            BorderThickness = new Thickness(1),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center
+        };
+        ToolTip.SetTip(button, on
+            ? "找图定位：开（按录制模板微调落点），点击关闭"
+            : "找图定位：关（严格按录制坐标执行），点击开启");
+        button.Click += (_, _) =>
+        {
+            SetParam(step, "findImage", JsonSerializer.SerializeToElement(!on));
+            RenderBlocks();
+            SetStatus($"#{index + 1} 找图定位已{(on ? "关闭" : "开启")}，点击保存后生效。");
+        };
+        return button;
     }
 
     /// <summary>只执行当前选中的卡片，用于手工验证单个动作。</summary>
@@ -352,7 +538,7 @@ public sealed class FlowWindow : Window
         SetStatus($"执行当前动作 #{_selected + 1} {StepTypeLabel(step)}…");
         try
         {
-            await _runOnce(single);
+            await RunSingleAsync(single);
             SetStatus("当前动作执行完成。");
         }
         catch (OperationCanceledException)
@@ -410,7 +596,7 @@ public sealed class FlowWindow : Window
         SetStatus($"步进执行 #{executedIndex + 1} {StepTypeLabel(step)}…");
         try
         {
-            await _runOnce(single);
+            await RunSingleAsync(single);
             // 执行成功后跳到下一张启用的卡片，便于继续验证或随时修正。
             var next = NextEnabledIndex(executedIndex + 1);
             if (next != null)
@@ -435,6 +621,58 @@ public sealed class FlowWindow : Window
         finally
         {
             _running = false;
+        }
+    }
+
+    /// <summary>
+    /// 执行单张卡片前先最小化积木窗口，把前台交还给目标应用。
+    /// 快捷键与文本（Ctrl+V）都是发给当前前台窗口的；若积木窗口保持在前台，
+    /// 录制的快捷键会被积木窗口自己吃掉，表现为「没有反应、没有动作」。
+    /// 执行结束再恢复窗口并聚焦回去。
+    /// </summary>
+    private async Task RunSingleAsync(ProjectDoc single)
+    {
+        // 只有键盘类动作（快捷键、文本）依赖前台窗口；鼠标类动作按坐标注入，不受焦点影响。
+        var needsForeground = single.Steps.Count > 0 && single.Steps[0].Type is "hotkey" or "text";
+        if (!needsForeground)
+        {
+            await _runOnce(single);
+            return;
+        }
+
+        var previous = WindowState;
+        WindowState = WindowState.Minimized;
+        try
+        {
+            await Task.Delay(120); // 等待系统完成前台窗口切换
+            await _runOnce(single);
+        }
+        finally
+        {
+            WindowState = previous == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
+            Activate();
+        }
+    }
+
+    /// <summary>
+    /// 窗口级快捷键：F5 执行当前选中动作，F10 步进到下一张。
+    /// 在文本框内编辑名称/按键/延时时不拦截，避免影响正常输入。
+    /// </summary>
+    private async void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Source is TextBox)
+        {
+            return;
+        }
+        if (e.Key == Key.F5 && e.KeyModifiers == KeyModifiers.None)
+        {
+            e.Handled = true;
+            await ExecuteSelectedAsync();
+        }
+        else if (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.None)
+        {
+            e.Handled = true;
+            await StepForwardAsync();
         }
     }
 
@@ -767,6 +1005,28 @@ public sealed class FlowWindow : Window
     }
 
     /// <summary>延时执行：加减按钮内嵌在边框右侧、上下排列，与服务器端一致。</summary>
+    /// <summary>卡片底行：左侧延时执行，右侧操作按钮（找图开关，后续按钮也加这里），压缩卡片高度。</summary>
+    private Control BuildBottomRow(StepDoc step, int index, TextBlock summary)
+    {
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Margin = new Thickness(0, 2, 0, 0)
+        };
+        var delay = BuildDelayRow(step, summary);
+        delay.Margin = new Thickness(0);
+        grid.Children.Add(delay);
+        if (step.Type is "click" or "drag")
+        {
+            var toggle = BuildFindImageToggle(step, index);
+            Grid.SetColumn(toggle, 1);
+            toggle.VerticalAlignment = VerticalAlignment.Center;
+            toggle.Margin = new Thickness(8, 0, 0, 0);
+            grid.Children.Add(toggle);
+        }
+        return grid;
+    }
+
     private Control BuildDelayRow(StepDoc step, TextBlock summary)
     {
         var muted = new SolidColorBrush(Color.Parse("#66756D"));
@@ -806,7 +1066,7 @@ public sealed class FlowWindow : Window
             {
                 Content = glyph,
                 Width = 22,
-                Height = 14,
+                Height = 11,
                 MinWidth = 0,
                 MinHeight = 0,
                 Padding = new Thickness(0),
@@ -848,8 +1108,8 @@ public sealed class FlowWindow : Window
 
         var box = new Border
         {
-            Height = 28,
-            CornerRadius = new CornerRadius(7),
+            Height = 24,
+            CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             BorderBrush = line,
             Background = new SolidColorBrush(Color.Parse("#F2F5F3")),
@@ -860,7 +1120,7 @@ public sealed class FlowWindow : Window
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Margin = new Thickness(0, 6, 0, 0),
+            Margin = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center
         };
         row.Children.Add(label);
@@ -1075,6 +1335,114 @@ public sealed class FlowWindow : Window
         SetStatus("已粘贴节点，点击保存后生效。");
     }
 
+    /// <summary>积木箱动作：把一张新的动作卡片插到当前选中卡片之后；没有选中则追加到末尾。</summary>
+    private void InsertStepOfType(string type)
+    {
+        var insert = _selected >= 0 && _selected < _project.Steps.Count
+            ? _selected + 1
+            : _project.Steps.Count;
+        InsertStepAt(type, insert);
+    }
+
+    /// <summary>在指定下标插入一张新卡片（拖拽到两张卡片之间时使用）。</summary>
+    private void InsertStepAt(string type, int index)
+    {
+        var step = CreateStep(type);
+        index = Math.Clamp(index, 0, _project.Steps.Count);
+        _project.Steps.Insert(index, step);
+        _selected = index;
+        RenderBlocks();
+        SetStatus($"已插入「{TypeLabel(type)}」卡片（#{index + 1}），配置参数或拾取坐标后点击保存。");
+    }
+
+    private void OnBlocksDragOver(object? sender, DragEventArgs e)
+    {
+        e.DragEffects = e.Data.Contains(StepDragFormat) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnBlocksDrop(object? sender, DragEventArgs e)
+    {
+        if (!e.Data.Contains(StepDragFormat) || e.Data.Get(StepDragFormat) is not string type || type.Length == 0)
+        {
+            return;
+        }
+        InsertStepAt(type, DropIndex(e.GetPosition(_blocks)));
+        e.Handled = true;
+    }
+
+    /// <summary>按落点纵坐标计算插入下标：落在某张卡片上半区就插在它前面，否则插到末尾。</summary>
+    private int DropIndex(Point point)
+    {
+        for (var i = 0; i < _blocks.Children.Count; i++)
+        {
+            var bounds = _blocks.Children[i].Bounds;
+            if (point.Y < bounds.Y + bounds.Height / 2)
+            {
+                return Math.Min(i, _project.Steps.Count);
+            }
+        }
+        return _project.Steps.Count;
+    }
+
+    /// <summary>按动作类型创建一张带合理默认值的空卡片，坐标默认为当前鼠标位置。</summary>
+    private static StepDoc CreateStep(string type)
+    {
+        var (cx, cy) = CurrentCursor();
+        var id = "n" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture)
+            + Guid.NewGuid().ToString("N")[..3];
+        var step = new StepDoc
+        {
+            Id = id,
+            Type = type,
+            Enabled = true,
+            Timing = new TimingDoc(),
+            Params = new Dictionary<string, JsonElement>()
+        };
+        switch (type)
+        {
+            case "click":
+                step.Name = "点击左键";
+                step.Locator = new LocatorDoc { Mode = "absolute", Absolute = new AbsoluteDoc { X = cx, Y = cy } };
+                step.Params["button"] = JsonSerializer.SerializeToElement("left");
+                step.Params["clicks"] = JsonSerializer.SerializeToElement(1);
+                break;
+            case "drag":
+                step.Name = "拖动左键";
+                step.Locator = new LocatorDoc { Mode = "absolute", Absolute = new AbsoluteDoc { X = cx, Y = cy } };
+                step.Params["button"] = JsonSerializer.SerializeToElement("left");
+                step.Params["dx"] = JsonSerializer.SerializeToElement(0);
+                step.Params["dy"] = JsonSerializer.SerializeToElement(0);
+                step.Params["durationMs"] = JsonSerializer.SerializeToElement(600);
+                break;
+            case "text":
+                step.Name = "文本";
+                step.Params["via"] = JsonSerializer.SerializeToElement("paste");
+                step.Params["content"] = JsonSerializer.SerializeToElement("");
+                break;
+            case "hotkey":
+                step.Name = "快捷键";
+                step.Params["keys"] = JsonSerializer.SerializeToElement(Array.Empty<string>());
+                break;
+            case "wait":
+                step.Name = "等待";
+                step.Params["ms"] = JsonSerializer.SerializeToElement(500);
+                break;
+            case "mouse_home":
+                step.Name = "鼠标归零";
+                step.Params["x"] = JsonSerializer.SerializeToElement(0);
+                step.Params["y"] = JsonSerializer.SerializeToElement(0);
+                break;
+        }
+        return step;
+    }
+
+    /// <summary>读取当前鼠标位置，作为新点击/拖动卡片的默认起点。</summary>
+    private static (int X, int Y) CurrentCursor()
+    {
+        return Win32.GetCursorPos(out var point) ? (point.X, point.Y) : (0, 0);
+    }
+
     private static StepDoc CloneStep(StepDoc src) => new()
     {
         Id = src.Id,
@@ -1140,9 +1508,9 @@ public sealed class FlowWindow : Window
         {
             Text = text,
             Width = width,
-            Height = 26,
+            Height = 22,
             MinHeight = 0,
-            FontSize = 12,
+            FontSize = 11.5,
             Padding = new Thickness(5, 0),
             VerticalContentAlignment = VerticalAlignment.Center
         };
@@ -1257,6 +1625,29 @@ public sealed class FlowWindow : Window
 
     private static int DelayMs(StepDoc step) => Math.Max(0, step.Timing?.DelayMs ?? 0);
 
+    /// <summary>单张卡片的执行耗时：延时执行 + 动作自身时长（拖动 / 等待）。</summary>
+    private static int CardDurationMs(StepDoc step)
+    {
+        var own = step.Type switch
+        {
+            "drag" => GetInt(step.Params, "durationMs", 600),
+            "wait" => GetInt(step.Params, "ms", 500),
+            _ => 0
+        };
+        return DelayMs(step) + own;
+    }
+
+    private static string FormatDuration(int ms)
+    {
+        if (ms <= 0)
+        {
+            return "—";
+        }
+        return ms >= 1000
+            ? (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + "s"
+            : ms + "ms";
+    }
+
     private static void SetDelayMs(StepDoc step, int ms)
     {
         step.Timing ??= new TimingDoc();
@@ -1338,6 +1729,20 @@ public sealed class FlowWindow : Window
             return n;
         }
         return fallback;
+    }
+
+    private static bool GetBool(Dictionary<string, JsonElement>? p, string key, bool fallback)
+    {
+        if (p == null || !p.TryGetValue(key, out var v))
+        {
+            return fallback;
+        }
+        return v.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => fallback
+        };
     }
 
     private static string GetString(Dictionary<string, JsonElement>? p, string key, string fallback)

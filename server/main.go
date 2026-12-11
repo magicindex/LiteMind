@@ -11,20 +11,22 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 var (
-	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.13" 注入
-	appVersion   = "0.1.13"
+	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.14" 注入
+	appVersion   = "0.1.14"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"
@@ -107,8 +109,12 @@ type Assignment struct {
 	ProjectID   string    `json:"projectId"`
 	ProjectName string    `json:"projectName"`
 	ClientID    string    `json:"clientId"`
+	ClientName  string    `json:"clientName,omitempty"`
 	Loops       int       `json:"loops"`
+	CurrentLoop int       `json:"currentLoop,omitempty"`
+	CurrentStep string    `json:"currentStep,omitempty"`
 	Status      string    `json:"status"`
+	ConfirmMode string    `json:"confirmMode,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
@@ -462,6 +468,7 @@ func (s *Store) sendProject(projectID string, clientIDs []string, loops int) (in
 			ProjectID:   projectID,
 			ProjectName: project.Name,
 			ClientID:    id,
+			ClientName:  firstNonEmpty(client.Name, client.Hostname, id),
 			Loops:       loops,
 			Status:      "pending",
 			CreatedAt:   now,
@@ -492,7 +499,112 @@ func (s *Store) pendingAssignments(clientID string) []Assignment {
 	return out
 }
 
-func (s *Store) ackAssignment(clientID, id, status string) bool {
+// updateAssignmentProgress 更新 assignment 的 CurrentLoop / CurrentStep，同时从 Client 名填充 ClientName。
+func (s *Store) updateAssignmentProgress(assignmentID string, currentLoop int, status string, currentStep string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now()
+	for _, a := range s.state.Assignments {
+		if a.ID == assignmentID {
+			if currentLoop >= 0 {
+				a.CurrentLoop = currentLoop
+			}
+			a.CurrentStep = currentStep
+			if status != "" {
+				a.Status = status
+			}
+			if a.ClientName == "" {
+				for _, c := range s.state.Clients {
+					if c.ID == a.ClientID {
+						a.ClientName = firstNonEmpty(c.Name, c.Hostname, c.ID)
+						break
+					}
+				}
+			}
+			a.UpdatedAt = now
+			return s.saveLocked()
+		}
+	}
+	return errors.New("assignment 不存在")
+}
+
+// activeAssignmentsForProject 返回项目的远程任务摘要（管理端卡片实时状态用）：
+// 未结束的任务实时显示；刚结束的任务保留一小段时间显示“任务结束”，随后自动切到“闲置”。
+func (s *Store) activeAssignmentsForProject(projectID string) []Assignment {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// 结束状态保留 20 秒，让卡片能显示“任务结束”，超时后任务断开终端、卡片回到闲置。
+	cutoff := time.Now().Add(-20 * time.Second)
+	// 未结束任务若 45 秒没有任何进度心跳（客户端每 10 秒上报一次），
+	// 说明客户端已断连或异常退出，直接回收，避免卡片永远卡在“任务开始”。
+	staleCutoff := time.Now().Add(-45 * time.Second)
+	var out []Assignment
+	for _, a := range s.state.Assignments {
+		if a.ProjectID != projectID {
+			continue
+		}
+		finished := a.Status == "done" || a.Status == "canceled" || a.Status == "cancelled" ||
+			a.Status == "failed" || a.Status == "declined" || a.Status == "error"
+		if finished && a.UpdatedAt.Before(cutoff) {
+			continue
+		}
+		if !finished && a.UpdatedAt.Before(staleCutoff) {
+			continue
+		}
+		if a.ClientName == "" {
+			for _, c := range s.state.Clients {
+				if c.ID == a.ClientID {
+					a.ClientName = firstNonEmpty(c.Name, c.Hostname, c.ID)
+					break
+				}
+			}
+		}
+		out = append(out, *a)
+	}
+	return out
+}
+
+// stopAssignmentByAdmin 管理端停止远程任务：将未结束的 assignment 标记为 canceled，
+// 客户端下一次心跳会收到停止指令并取消当前流程（等同客户端按 Esc）。
+func (s *Store) stopAssignmentByAdmin(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, a := range s.state.Assignments {
+		if a.ID != id {
+			continue
+		}
+		switch a.Status {
+		case "pending", "accepted", "running":
+			a.Status = "canceled"
+			a.UpdatedAt = time.Now()
+			_ = s.saveLocked()
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// cancelRequestsForClient 返回最近 since 内被停止、需要客户端取消执行的 assignment ID。
+func (s *Store) cancelRequestsForClient(clientID string, since time.Duration) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	cutoff := time.Now().Add(-since)
+	var ids []string
+	for _, a := range s.state.Assignments {
+		if a.ClientID == clientID && a.Status == "canceled" && a.UpdatedAt.After(cutoff) {
+			ids = append(ids, a.ID)
+		}
+	}
+	return ids
+}
+
+func (s *Store) ackAssignment(clientID, id, status, confirmMode string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -500,11 +612,16 @@ func (s *Store) ackAssignment(clientID, id, status string) bool {
 		if a.ID != id || a.ClientID != clientID {
 			continue
 		}
+		if a.Status == status {
+			// 幂等：客户端可能重复回传同一最终状态（RunProjectAsync 收尾与远程入口各 ack 一次），
+			// 第二次直接视为成功，避免误报“远程任务状态回传失败”。
+			return true
+		}
 		if a.Status == "pending" {
 			if status != "accepted" && status != "declined" {
 				return false
 			}
-		} else if a.Status == "accepted" {
+		} else if a.Status == "accepted" || a.Status == "running" {
 			if status != "done" && status != "failed" && status != "canceled" {
 				return false
 			}
@@ -512,6 +629,9 @@ func (s *Store) ackAssignment(clientID, id, status string) bool {
 			return false
 		}
 		a.Status = status
+		if status == "accepted" {
+			a.ConfirmMode = confirmMode
+		}
 		a.UpdatedAt = time.Now()
 		_ = s.saveLocked()
 		return true
@@ -573,6 +693,30 @@ type sessionInfo struct {
 	exp      time.Time
 }
 
+type clientPackageInfo struct {
+	Name       string    `json:"name"`
+	Version    string    `json:"version"`
+	Platform   string    `json:"platform"`
+	Arch       string    `json:"arch"`
+	Size       int64     `json:"size"`
+	ModifiedAt time.Time `json:"modifiedAt"`
+	Path       string    `json:"-"`
+}
+
+type clientReleaseAsset struct {
+	Name               string `json:"name"`
+	Size               int64  `json:"size"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+}
+
+type clientPullStatus struct {
+	Status     string `json:"status"`
+	FileName   string `json:"fileName,omitempty"`
+	Message    string `json:"message"`
+	Downloaded int64  `json:"downloaded"`
+	Total      int64  `json:"total"`
+}
+
 type App struct {
 	store      *Store
 	executions *executionStore
@@ -584,6 +728,10 @@ type App struct {
 	bindings   map[string]fnosBinding
 	usersPath  string
 	users      map[string]*User
+
+	clientPullMu     sync.Mutex
+	clientPull       clientPullStatus
+	clientReleaseURL string
 
 	presenceMu      sync.Mutex
 	offlineNotified map[string]bool
@@ -874,6 +1022,493 @@ func (a *App) handleIcon(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(iconPNG)
 }
 
+const (
+	clientReleasesAPI    = "https://api.github.com/repos/magicindex/LiteMind/releases?per_page=100"
+	maxClientPackageSize = int64(512 << 20)
+)
+
+// parseClientPackageName 解析 LiteMind.Client-版本-平台-架构.扩展名，供后续 macOS/Linux 资产直接复用。
+func parseClientPackageName(name string) (platform, arch, version string, ok bool) {
+	lower := strings.ToLower(name)
+	if name != filepath.Base(name) || !strings.HasPrefix(lower, "litemind.client") {
+		return "", "", "", false
+	}
+	extension := ""
+	for _, candidate := range []string{".tar.gz", ".appimage", ".exe", ".dmg", ".pkg", ".zip", ".deb", ".rpm"} {
+		if strings.HasSuffix(lower, candidate) {
+			extension = candidate
+			break
+		}
+	}
+	if extension == "" {
+		return "", "", "", false
+	}
+	stem := name[:len(name)-len(extension)]
+	parts := strings.Split(stem, "-")
+	if len(parts) < 4 {
+		return "", "", "", false
+	}
+	version = strings.Join(parts[1:len(parts)-2], "-")
+	if version == "" {
+		return "", "", "", false
+	}
+	switch strings.ToLower(parts[len(parts)-2]) {
+	case "win", "windows":
+		platform = "windows"
+		if extension != ".exe" {
+			return "", "", "", false
+		}
+	case "mac", "macos", "darwin":
+		platform = "macos"
+		if extension != ".dmg" && extension != ".pkg" && extension != ".zip" {
+			return "", "", "", false
+		}
+	case "linux":
+		platform = "linux"
+		if extension != ".appimage" && extension != ".deb" && extension != ".rpm" && extension != ".tar.gz" && extension != ".zip" {
+			return "", "", "", false
+		}
+	default:
+		return "", "", "", false
+	}
+	switch strings.ToLower(parts[len(parts)-1]) {
+	case "x64", "amd64", "x86_64":
+		arch = "x64"
+	case "arm64", "aarch64":
+		arch = "arm64"
+	case "x86":
+		arch = "x86"
+	default:
+		return "", "", "", false
+	}
+	return platform, arch, version, true
+}
+
+func validClientPackageName(name string) bool {
+	_, _, _, ok := parseClientPackageName(name)
+	return ok
+}
+
+func compareClientPackageVersions(a, b string) int {
+	aParts := strings.Split(a, ".")
+	bParts := strings.Split(b, ".")
+	length := len(aParts)
+	if len(bParts) > length {
+		length = len(bParts)
+	}
+	for i := 0; i < length; i++ {
+		aNumber, bNumber := 0, 0
+		if i < len(aParts) {
+			aNumber, _ = strconv.Atoi(aParts[i])
+		}
+		if i < len(bParts) {
+			bNumber, _ = strconv.Atoi(bParts[i])
+		}
+		if aNumber > bNumber {
+			return 1
+		}
+		if aNumber < bNumber {
+			return -1
+		}
+	}
+	return strings.Compare(a, b)
+}
+
+// clientPackageDirs 按优先级返回客户端目录：显式配置、程序目录、应用目录、数据目录。
+func (a *App) clientPackageDirs() []string {
+	candidates := []string{}
+	if d := strings.TrimSpace(os.Getenv("LITEMIND_CLIENT_DIR")); d != "" {
+		candidates = append(candidates, d)
+	}
+	if exe, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "client"))
+	}
+	if d := strings.TrimSpace(os.Getenv("TRIM_APPDEST")); d != "" {
+		candidates = append(candidates, filepath.Join(d, "client"))
+	}
+	if a.store != nil && a.store.path != "" {
+		candidates = append(candidates, filepath.Join(filepath.Dir(a.store.path), "client"))
+	}
+	seen := make(map[string]bool, len(candidates))
+	dirs := make([]string, 0, len(candidates))
+	for _, d := range candidates {
+		d = filepath.Clean(d)
+		if !seen[d] {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
+
+func (a *App) clientPackages() []clientPackageInfo {
+	byName := make(map[string]clientPackageInfo)
+	for _, dir := range a.clientPackageDirs() {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !validClientPackageName(entry.Name()) {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				continue
+			}
+			platform, arch, version, _ := parseClientPackageName(entry.Name())
+			item := clientPackageInfo{
+				Name:       entry.Name(),
+				Version:    version,
+				Platform:   platform,
+				Arch:       arch,
+				Size:       info.Size(),
+				ModifiedAt: info.ModTime(),
+				Path:       filepath.Join(dir, entry.Name()),
+			}
+			if old, ok := byName[item.Name]; !ok || item.ModifiedAt.After(old.ModifiedAt) {
+				byName[item.Name] = item
+			}
+		}
+	}
+	packages := make([]clientPackageInfo, 0, len(byName))
+	for _, item := range byName {
+		packages = append(packages, item)
+	}
+	sort.Slice(packages, func(i, j int) bool {
+		if compared := compareClientPackageVersions(packages[i].Version, packages[j].Version); compared != 0 {
+			return compared > 0
+		}
+		if packages[i].ModifiedAt.Equal(packages[j].ModifiedAt) {
+			return packages[i].Name > packages[j].Name
+		}
+		return packages[i].ModifiedAt.After(packages[j].ModifiedAt)
+	})
+	return packages
+}
+
+func (a *App) clientPackageByName(name string) (clientPackageInfo, bool) {
+	if !validClientPackageName(name) {
+		return clientPackageInfo{}, false
+	}
+	for _, item := range a.clientPackages() {
+		if item.Name == name {
+			return item, true
+		}
+	}
+	return clientPackageInfo{}, false
+}
+
+func serveClientPackage(w http.ResponseWriter, r *http.Request, item clientPackageInfo) {
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", fmt.Sprint(item.Size))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, item.Name))
+	http.ServeFile(w, r, item.Path)
+}
+
+// handleClientDownload 默认下载所有安装包中的最高版本；也可按平台、架构下载该分类最高版本。
+func (a *App) handleClientDownload(w http.ResponseWriter, r *http.Request) {
+	platform := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("platform")))
+	arch := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("arch")))
+	if platform != "" && platform != "windows" && platform != "macos" && platform != "linux" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "platform 只能为 windows/macos/linux"})
+		return
+	}
+	if arch != "" && arch != "x64" && arch != "arm64" && arch != "x86" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "arch 只能为 x64/arm64/x86"})
+		return
+	}
+	if platform == "" && arch != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "指定 arch 时必须同时指定 platform"})
+		return
+	}
+	for _, item := range a.clientPackages() {
+		if platform != "" && item.Platform != platform {
+			continue
+		}
+		if arch != "" && item.Arch != arch {
+			continue
+		}
+		serveClientPackage(w, r, item)
+		return
+	}
+	message := "服务器暂未包含客户端安装包，请在客户端页面从 GitHub 拉取"
+	if platform != "" {
+		message = "所选平台和架构暂无客户端安装包，请在客户端页面从 GitHub 拉取"
+	}
+	writeJSON(w, http.StatusNotFound, map[string]any{"error": message})
+}
+
+func (a *App) clientPullSnapshot() clientPullStatus {
+	a.clientPullMu.Lock()
+	defer a.clientPullMu.Unlock()
+	status := a.clientPull
+	if status.Status == "" {
+		status.Status = "idle"
+	}
+	return status
+}
+
+func (a *App) handleListClientPackages(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"packages": a.clientPackages(),
+		"pull":     a.clientPullSnapshot(),
+		"github":   "https://github.com/magicindex/LiteMind/releases",
+	})
+}
+
+func (a *App) handleDownloadClientPackage(w http.ResponseWriter, r *http.Request) {
+	item, ok := a.clientPackageByName(r.PathValue("name"))
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "客户端安装包不存在"})
+		return
+	}
+	serveClientPackage(w, r, item)
+}
+
+func (a *App) handleDeleteClientPackage(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !validClientPackageName(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "客户端文件名不正确"})
+		return
+	}
+	a.clientPullMu.Lock()
+	busy := a.clientPull.Status == "running" && a.clientPull.FileName == name
+	a.clientPullMu.Unlock()
+	if busy {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "该客户端正在下载，不能删除"})
+		return
+	}
+	deleted := false
+	for _, dir := range a.clientPackageDirs() {
+		path := filepath.Join(dir, name)
+		if info, err := os.Stat(path); err != nil || info.IsDir() {
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "删除失败：" + err.Error()})
+			return
+		}
+		deleted = true
+	}
+	if !deleted {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "客户端安装包不存在"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (a *App) handlePullClientPackage(w http.ResponseWriter, r *http.Request) {
+	a.clientPullMu.Lock()
+	if a.clientPull.Status == "running" {
+		status := a.clientPull
+		a.clientPullMu.Unlock()
+		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "pull": status})
+		return
+	}
+	dirs := a.clientPackageDirs()
+	if len(dirs) == 0 {
+		a.clientPullMu.Unlock()
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "无法确定客户端保存目录"})
+		return
+	}
+	a.clientPull = clientPullStatus{Status: "running", Message: "正在查询 GitHub 最新客户端..."}
+	status := a.clientPull
+	a.clientPullMu.Unlock()
+	go a.runClientPackagePull(dirs[0])
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "pull": status})
+}
+
+func (a *App) runClientPackagePull(dir string) {
+	if err := a.pullLatestClientPackage(dir); err != nil {
+		a.clientPullMu.Lock()
+		a.clientPull.Status = "failed"
+		a.clientPull.Message = "拉取失败：" + err.Error()
+		a.clientPullMu.Unlock()
+	}
+}
+
+func (a *App) pullLatestClientPackage(dir string) error {
+	releaseURL := a.clientReleaseURL
+	if releaseURL == "" {
+		releaseURL = clientReleasesAPI
+	}
+	req, err := http.NewRequest(http.MethodGet, releaseURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "LiteMind-Server/"+appVersion)
+	metadataClient := &http.Client{Timeout: 30 * time.Second}
+	res, err := metadataClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("无法连接 GitHub：%w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("GitHub 查询返回 HTTP %d", res.StatusCode)
+	}
+	var releases []struct {
+		Draft      bool                 `json:"draft"`
+		Prerelease bool                 `json:"prerelease"`
+		Assets     []clientReleaseAsset `json:"assets"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&releases); err != nil {
+		return fmt.Errorf("解析 GitHub 发布信息失败：%w", err)
+	}
+	latest := make(map[string]clientReleaseAsset)
+	for _, release := range releases {
+		if release.Draft || release.Prerelease {
+			continue
+		}
+		for _, candidate := range release.Assets {
+			platform, arch, _, ok := parseClientPackageName(candidate.Name)
+			if !ok || candidate.BrowserDownloadURL == "" {
+				continue
+			}
+			key := platform + "/" + arch
+			if _, exists := latest[key]; !exists {
+				latest[key] = candidate
+			}
+		}
+	}
+	assets := make([]clientReleaseAsset, 0, len(latest))
+	for _, asset := range latest {
+		if asset.Size > maxClientPackageSize {
+			return fmt.Errorf("客户端 %s 超过 512 MB 限制", asset.Name)
+		}
+		assets = append(assets, asset)
+	}
+	if len(assets) == 0 {
+		return errors.New("GitHub 发布中没有受支持的客户端安装包")
+	}
+	sort.Slice(assets, func(i, j int) bool { return assets[i].Name < assets[j].Name })
+	existing := make(map[string]int64)
+	for _, item := range a.clientPackages() {
+		existing[item.Name] = item.Size
+	}
+	pending := make([]clientReleaseAsset, 0, len(assets))
+	var existingSize int64
+	for _, asset := range assets {
+		if size, ok := existing[asset.Name]; ok {
+			existingSize += size
+			continue
+		}
+		pending = append(pending, asset)
+	}
+	if len(pending) == 0 {
+		a.clientPullMu.Lock()
+		a.clientPull.Status = "done"
+		a.clientPull.Downloaded = existingSize
+		a.clientPull.Total = existingSize
+		a.clientPull.Message = "各平台客户端均已是最新版本，无需重复下载"
+		a.clientPullMu.Unlock()
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("创建客户端目录失败：%w", err)
+	}
+	for i, asset := range pending {
+		if err := a.downloadClientPackage(dir, asset, i+1, len(pending)); err != nil {
+			return err
+		}
+	}
+	a.clientPullMu.Lock()
+	a.clientPull.Status = "done"
+	a.clientPull.Message = fmt.Sprintf("下载完成，共新增 %d 个客户端安装包", len(pending))
+	a.clientPullMu.Unlock()
+	return nil
+}
+
+func (a *App) downloadClientPackage(dir string, asset clientReleaseAsset, index, count int) error {
+	a.clientPullMu.Lock()
+	a.clientPull.FileName = asset.Name
+	a.clientPull.Downloaded = 0
+	a.clientPull.Total = asset.Size
+	a.clientPull.Message = fmt.Sprintf("准备下载 %s（%d/%d）", asset.Name, index, count)
+	a.clientPullMu.Unlock()
+	downloadReq, err := http.NewRequest(http.MethodGet, asset.BrowserDownloadURL, nil)
+	if err != nil {
+		return err
+	}
+	downloadReq.Header.Set("User-Agent", "LiteMind-Server/"+appVersion)
+	downloadClient := &http.Client{Timeout: 20 * time.Minute}
+	downloadRes, err := downloadClient.Do(downloadReq)
+	if err != nil {
+		return fmt.Errorf("下载连接失败：%w", err)
+	}
+	defer downloadRes.Body.Close()
+	if downloadRes.StatusCode != http.StatusOK {
+		return fmt.Errorf("客户端下载返回 HTTP %d", downloadRes.StatusCode)
+	}
+	total := downloadRes.ContentLength
+	if total <= 0 {
+		total = asset.Size
+	}
+	if total > maxClientPackageSize {
+		return errors.New("客户端安装包超过 512 MB 限制")
+	}
+	a.clientPullMu.Lock()
+	a.clientPull.Total = total
+	a.clientPull.Message = fmt.Sprintf("正在下载 %s（%d/%d）", asset.Name, index, count)
+	a.clientPullMu.Unlock()
+
+	file, err := os.CreateTemp(dir, ".client-download-*")
+	if err != nil {
+		return fmt.Errorf("创建临时文件失败：%w", err)
+	}
+	tempPath := file.Name()
+	defer os.Remove(tempPath)
+	defer file.Close()
+	buffer := make([]byte, 256*1024)
+	var downloaded int64
+	for {
+		n, readErr := downloadRes.Body.Read(buffer)
+		if n > 0 {
+			if downloaded+int64(n) > maxClientPackageSize {
+				return errors.New("客户端安装包超过 512 MB 限制")
+			}
+			written, writeErr := file.Write(buffer[:n])
+			downloaded += int64(written)
+			a.clientPullMu.Lock()
+			a.clientPull.Downloaded = downloaded
+			a.clientPullMu.Unlock()
+			if writeErr != nil {
+				return fmt.Errorf("写入客户端失败：%w", writeErr)
+			}
+			if written != n {
+				return io.ErrShortWrite
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return fmt.Errorf("读取下载数据失败：%w", readErr)
+		}
+	}
+	if total > 0 && downloaded != total {
+		return fmt.Errorf("下载不完整：已接收 %d / %d 字节", downloaded, total)
+	}
+	if err := file.Sync(); err != nil {
+		return fmt.Errorf("保存客户端失败：%w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("关闭客户端文件失败：%w", err)
+	}
+	if err := os.Chmod(tempPath, 0o644); err != nil {
+		return fmt.Errorf("设置客户端权限失败：%w", err)
+	}
+	if err := os.Rename(tempPath, filepath.Join(dir, asset.Name)); err != nil {
+		return fmt.Errorf("写入客户端目录失败：%w", err)
+	}
+	a.clientPullMu.Lock()
+	a.clientPull.Downloaded = downloaded
+	a.clientPull.Total = downloaded
+	a.clientPullMu.Unlock()
+	return nil
+}
+
 // handleSetupPage 返回首次初始化页面；仅在未初始化（无用户）时可访问。
 func (a *App) handleSetupPage(w http.ResponseWriter, r *http.Request) {
 	if !a.needsSetup() {
@@ -1116,7 +1751,42 @@ func (a *App) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if fresh {
 		a.onClientOnline(c)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "time": time.Now()})
+
+	// 可选：客户端上报当前任务执行进度（每 loop 心跳一次即可）
+	if r.ContentLength > 0 {
+		var body struct {
+			Progress []struct {
+				AssignmentID string `json:"assignmentId"`
+				CurrentLoop  int    `json:"currentLoop"`
+				Status       string `json:"status"`
+				CurrentStep  string `json:"currentStep"`
+			} `json:"progress"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
+			for _, p := range body.Progress {
+				if p.AssignmentID != "" {
+					_ = a.store.updateAssignmentProgress(p.AssignmentID, p.CurrentLoop, p.Status, p.CurrentStep)
+				}
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"time":   time.Now(),
+		"cancel": a.store.cancelRequestsForClient(c.ID, 2*time.Minute),
+	})
+}
+
+// handleStopAssignment 管理端停止远程主机当前流程：标记 assignment 为 canceled，
+// 由客户端心跳领取停止指令并取消执行。
+func (a *App) handleStopAssignment(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !a.store.stopAssignmentByAdmin(id) {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "任务不存在或已结束"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (a *App) handleClients(w http.ResponseWriter, r *http.Request) {
@@ -1225,6 +1895,7 @@ func (a *App) handleClientAssignments(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleClientAckAssignment(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Status string `json:"status"`
+		Mode   string `json:"mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式不正确"})
@@ -1235,12 +1906,20 @@ func (a *App) handleClientAckAssignment(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "status 只能为 accepted/declined/done/failed/canceled"})
 		return
 	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode != "" && mode != "manual" && mode != "auto" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "mode 只能为 manual/auto"})
+		return
+	}
+	if status != "accepted" {
+		mode = ""
+	}
 	client, ok := a.store.clientByToken(r.Header.Get("X-Client-Token"))
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "token 无效"})
 		return
 	}
-	if !a.store.ackAssignment(client.ID, r.PathValue("id"), status) {
+	if !a.store.ackAssignment(client.ID, r.PathValue("id"), status, mode) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "任务不存在或状态不允许"})
 		return
 	}
@@ -1306,7 +1985,27 @@ func (a *App) handleStats(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	owner := a.currentUsername(r)
 	admin := a.isAdmin(r)
-	writeJSON(w, http.StatusOK, map[string]any{"projects": a.store.projectsFor(owner, admin)})
+	projects := a.store.projectsFor(owner, admin)
+	type projectSummary struct {
+		ID                string           `json:"id"`
+		Name              string           `json:"name"`
+		Owner             string           `json:"owner,omitempty"`
+		Steps             []map[string]any `json:"steps"`
+		UpdatedAt         time.Time        `json:"updatedAt"`
+		ActiveAssignments []Assignment     `json:"activeAssignments"`
+	}
+	out := make([]projectSummary, 0, len(projects))
+	for _, p := range projects {
+		out = append(out, projectSummary{
+			ID:                p.ID,
+			Name:              p.Name,
+			Owner:             p.Owner,
+			Steps:             p.Steps,
+			UpdatedAt:         p.UpdatedAt,
+			ActiveAssignments: a.store.activeAssignmentsForProject(p.ID),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"projects": out})
 }
 
 func (a *App) handleCreateProject(w http.ResponseWriter, r *http.Request) {
@@ -1353,6 +2052,19 @@ func (a *App) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, p)
+}
+
+func (a *App) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := a.store.projectFor(id, a.currentUsername(r), a.isAdmin(r)); !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "项目不存在"})
+		return
+	}
+	if !a.store.deleteProject(id) {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "项目不存在"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -1647,24 +2359,98 @@ func (a *App) logClientEvent(level string, c *Client, message string) {
 	a.logs.Append(level, "client", c.Name, message, c.ID, c.Name)
 }
 
-// onClientOnline 记录客户端上线（注册或心跳恢复），并清除其离线标记。
+// restoreClientPresence 从历史日志恢复上下线状态，服务重启不会重复记录同一段离线或在线。
+func (a *App) restoreClientPresence() {
+	if a.logs == nil {
+		return
+	}
+	a.presenceMu.Lock()
+	defer a.presenceMu.Unlock()
+	if a.offlineNotified == nil {
+		a.offlineNotified = make(map[string]bool)
+	}
+	for id, offline := range a.logs.clientPresenceStates() {
+		a.offlineNotified[id] = offline
+	}
+}
+
+// onClientOnline 只在首次接入或离线恢复时记录上线；map 中 false 表示已知在线。
 func (a *App) onClientOnline(c *Client) {
 	if c == nil {
 		return
 	}
-	a.logClientEvent("info", c, fmt.Sprintf("客户端上线（IP %s，版本 %s）", c.LastIP, fallback(c.Version, "-")))
 	a.presenceMu.Lock()
-	delete(a.offlineNotified, c.ID)
-	a.presenceMu.Unlock()
+	defer a.presenceMu.Unlock()
+	if a.offlineNotified == nil {
+		a.offlineNotified = make(map[string]bool)
+	}
+	offline, known := a.offlineNotified[c.ID]
+	if known && !offline {
+		return
+	}
+	a.offlineNotified[c.ID] = false
+	a.logClientEvent("info", c, fmt.Sprintf("客户端上线（IP %s，版本 %s）", c.LastIP, fallback(c.Version, "-")))
 }
 
-// runPresenceSweeper 定期检测长时间无心跳的客户端并记录离线日志。
+// runPresenceSweeper 定期检测长时间无心跳的客户端并记录离线日志，
+// 同时自动清理超过 7 天不上线的终端连接记录（连同其 pending assignments）。
 func (a *App) runPresenceSweeper() {
 	ticker := time.NewTicker(60 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
 		a.checkOfflineClients()
+		a.cleanupStaleClients()
 	}
+}
+
+const clientRetentionDays = 7 // 超过此天数不上线就删 client 记录
+
+func (a *App) cleanupStaleClients() {
+	now := time.Now()
+	cutoff := now.AddDate(0, 0, -clientRetentionDays)
+	stale := a.store.purgeStaleClients(cutoff)
+	if stale == 0 {
+		return
+	}
+	log.Printf("自动清理 %d 个超过 %d 天不上线的终端连接记录", stale, clientRetentionDays)
+}
+
+// purgeStaleClients 从 state 中删除 LastSeen < cutoff 的 client，
+// 同时清理指向这些 client 的 pending assignments。返回删除数量。
+func (s *Store) purgeStaleClients(cutoff time.Time) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var keptClients []*Client
+	var removedIDs []string
+	for _, c := range s.state.Clients {
+		if !c.LastSeen.IsZero() && c.LastSeen.Before(cutoff) {
+			removedIDs = append(removedIDs, c.ID)
+			continue
+		}
+		keptClients = append(keptClients, c)
+	}
+	if len(removedIDs) == 0 {
+		return 0
+	}
+	s.state.Clients = keptClients
+
+	// 清理指向被删 client 的 pending assignments
+	removedSet := make(map[string]bool, len(removedIDs))
+	for _, id := range removedIDs {
+		removedSet[id] = true
+	}
+	var keptAssigns []*Assignment
+	for _, asn := range s.state.Assignments {
+		if removedSet[asn.ClientID] && asn.Status == "pending" {
+			continue
+		}
+		keptAssigns = append(keptAssigns, asn)
+	}
+	s.state.Assignments = keptAssigns
+
+	_ = s.saveLocked()
+	return len(removedIDs)
 }
 
 func (a *App) checkOfflineClients() {
@@ -1674,14 +2460,14 @@ func (a *App) checkOfflineClients() {
 			continue
 		}
 		a.presenceMu.Lock()
-		already := a.offlineNotified[c.ID]
-		if !already {
-			a.offlineNotified[c.ID] = true
+		offline, known := a.offlineNotified[c.ID]
+		if known && offline {
+			a.presenceMu.Unlock()
+			continue
 		}
+		a.offlineNotified[c.ID] = true
+		a.logClientEvent("warn", &Client{ID: c.ID, Name: c.Name, LastIP: c.LastIP}, "客户端离线（超过 120 秒无心跳）")
 		a.presenceMu.Unlock()
-		if !already {
-			a.logClientEvent("warn", &Client{ID: c.ID, Name: c.Name, LastIP: c.LastIP}, "客户端离线（超过 120 秒无心跳）")
-		}
 	}
 }
 
@@ -1739,6 +2525,7 @@ func main() {
 		users:           users,
 		offlineNotified: make(map[string]bool),
 	}
+	app.restoreClientPresence()
 	go executions.runRetentionCleaner()
 	go executions.runStaleSweeper(func() map[string]bool {
 		return app.store.offlineClientIDs(time.Now())
@@ -1762,6 +2549,11 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", app.handleHealth)
 	mux.HandleFunc("GET /icon.png", app.handleIcon)
+	mux.HandleFunc("GET /download/client", app.authAPI(app.handleClientDownload))
+	mux.HandleFunc("GET /api/client-packages", app.authAPI(app.handleListClientPackages))
+	mux.HandleFunc("POST /api/client-packages/pull", app.authAdmin(app.handlePullClientPackage))
+	mux.HandleFunc("GET /api/client-packages/{name}/download", app.authAPI(app.handleDownloadClientPackage))
+	mux.HandleFunc("DELETE /api/client-packages/{name}", app.authAdmin(app.handleDeleteClientPackage))
 	mux.HandleFunc("GET /setup", app.handleSetupPage)
 	mux.HandleFunc("POST /api/setup", app.handleSetup)
 	mux.HandleFunc("POST /api/login", app.handleLogin)
@@ -1784,7 +2576,9 @@ func main() {
 	mux.HandleFunc("POST /api/projects", app.authAPI(app.handleCreateProject))
 	mux.HandleFunc("GET /api/projects/{id}", app.authAPI(app.handleGetProject))
 	mux.HandleFunc("PUT /api/projects/{id}", app.authAPI(app.handleUpdateProject))
+	mux.HandleFunc("DELETE /api/projects/{id}", app.authAPI(app.handleDeleteProject))
 	mux.HandleFunc("POST /api/projects/{id}/send", app.authAPI(app.handleSendProject))
+	mux.HandleFunc("POST /api/assignments/{id}/stop", app.authAPI(app.handleStopAssignment))
 	mux.HandleFunc("GET /api/executions", app.authAPI(app.handleListExecutions))
 	mux.HandleFunc("GET /api/executions/{id}", app.authAPI(app.handleGetExecution))
 	mux.HandleFunc("POST /api/executions/{id}/cancel", app.authAdmin(app.handleCancelExecution))

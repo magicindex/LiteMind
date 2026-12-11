@@ -1,21 +1,30 @@
 using System;
-using System.Collections.Generic;
 using LiteMind.Client.Core;
 
 namespace LiteMind.Client.App.Platform.Windows;
 
 /// <summary>
 /// 在录制坐标附近搜索按钮参考图，返回匹配中心。
-/// 支持多个尺度（0.8 / 1.0 / 1.25 / 1.5）匹配，以应对录制与回放时显示器缩放比不一致；
-/// 只截图一次，所有尺度在同一张灰度图上搜索，控制耗时。
+/// 固定只用 scale=1.0（录制时的原始物理像素尺度），搜索半径由调用方决定。
+///
+/// 匹配算法（三道关）：
+///   1) 边缘结构门控：用积分图 O(1) 计算候选区域梯度能量，纯色背景（蓝色长条）梯度≈0 → 直接剔除
+///   2) MAE（灰度平均差）：结构与模板接近后再比灰度，作为最终相似度
+///   3) 粗搜步长 2 + 精搜 ±2
+///
+/// 用梯度能量而不是方差，是因为"纯色"与"有内容"的差异在边缘上最明显：
+/// X 关闭按钮有强对角边缘，蓝色标题栏任何位置都几乎没有边缘，二者不会混淆。
 /// </summary>
 public sealed class WindowsScreenMatcher : IScreenMatcher
 {
-    /// <summary>尝试的模板尺度。1.0 为录制时的原始物理像素尺度。</summary>
-    private static readonly double[] Scales = { 1.0, 0.8, 1.25, 1.5 };
+    /// <summary>MAE 接受阈值（灰度级差/像素）。</summary>
+    private const double AcceptMAE = 45.0;
 
-    /// <summary>尺度 1.0 命中且误差不高于该值时直接返回，不再尝试其他尺度（快速路径）。</summary>
-    private const double FastPathScore = 24.0;
+    /// <summary>
+    /// 候选区域梯度能量 / 模板梯度能量 的最低比值。
+    /// 纯色区域≈0；结构相近的按钮≈0.8~1.2。取 0.45 兼顾容错与剔除假阳性。
+    /// </summary>
+    private const float MinEdgeRatio = 0.45f;
 
     public MatchResult? Match(byte[] template, int templateWidth, int templateHeight, int centerX, int centerY, int radius)
     {
@@ -24,32 +33,20 @@ public sealed class WindowsScreenMatcher : IScreenMatcher
             return null;
         }
 
-        // 预先算出各尺度模板尺寸，取最大值决定一次截图的范围，确保所有尺度都搜得到。
-        var maxStw = 0;
-        var maxSth = 0;
-        var scaledTemplates = new List<(double Scale, int W, int H, byte[] Data)>(Scales.Length);
-        foreach (var s in Scales)
-        {
-            var stw = Math.Max(1, (int)Math.Round(templateWidth * s));
-            var sth = Math.Max(1, (int)Math.Round(templateHeight * s));
-            var data = ScaleTemplate(template, templateWidth, templateHeight, stw, sth);
-            if (data == null)
-            {
-                continue;
-            }
-            scaledTemplates.Add((s, stw, sth, data));
-            if (stw > maxStw) maxStw = stw;
-            if (sth > maxSth) maxSth = sth;
-        }
-        if (scaledTemplates.Count == 0)
+        var tw = templateWidth;
+        var th = templateHeight;
+
+        // 模板本身没有边缘（纯色块）→ 无法与任何背景区分，直接放弃，由调用方回退原坐标。
+        var templateEdge = ComputeEdgeSum(template, tw, th);
+        if (templateEdge < 1.0)
         {
             return null;
         }
 
-        var areaLeft = centerX - maxStw / 2 - radius;
-        var areaTop = centerY - maxSth / 2 - radius;
-        var areaWidth = maxStw + radius * 2;
-        var areaHeight = maxSth + radius * 2;
+        var areaLeft = centerX - tw / 2 - radius;
+        var areaTop = centerY - th / 2 - radius;
+        var areaWidth = tw + radius * 2;
+        var areaHeight = th + radius * 2;
 
         var area = ScreenCapture.CaptureGray(areaLeft, areaTop, areaWidth, areaHeight);
         if (area == null || area.Length < areaWidth * areaHeight)
@@ -57,43 +54,13 @@ public sealed class WindowsScreenMatcher : IScreenMatcher
             return null;
         }
 
-        MatchResult? best = null;
-
-        // 先搜原始尺度：最常见，命中则快速返回。
-        foreach (var item in scaledTemplates)
-        {
-            if (Math.Abs(item.Scale - 1.0) > 0.001)
-            {
-                continue;
-            }
-            best = SearchScale(area, areaWidth, areaLeft, areaTop, item.W, item.H, item.Data);
-            if (best != null && best.Score <= FastPathScore)
-            {
-                return best;
-            }
-            break;
-        }
-
-        // 原始尺度不理想，再用其余尺度找更优解（应对缩放比不一致）。
-        foreach (var item in scaledTemplates)
-        {
-            if (Math.Abs(item.Scale - 1.0) <= 0.001)
-            {
-                continue;
-            }
-            var hit = SearchScale(area, areaWidth, areaLeft, areaTop, item.W, item.H, item.Data);
-            if (hit != null && (best == null || hit.Score < best.Score))
-            {
-                best = hit;
-            }
-        }
-
-        return best;
+        return Search(area, areaWidth, areaHeight, areaLeft, areaTop, tw, th, template, templateEdge);
     }
 
-    private static MatchResult? SearchScale(byte[] area, int areaWidth, int areaLeft, int areaTop, int tw, int th, byte[] tpl)
+    private static MatchResult? Search(byte[] area, int areaWidth, int areaHeight,
+                                        int areaLeft, int areaTop,
+                                        int tw, int th, byte[] tpl, double templateEdge)
     {
-        var areaHeight = area.Length / areaWidth;
         var maxX = areaWidth - tw;
         var maxY = areaHeight - th;
         if (maxX < 0 || maxY < 0)
@@ -101,80 +68,160 @@ public sealed class WindowsScreenMatcher : IScreenMatcher
             return null;
         }
 
-        var best = double.MaxValue;
-        var bestX = 0;
-        var bestY = 0;
+        // 候选区域边缘能量下限；低于此值的候选视为纯色背景，直接跳过。
+        var minEdge = templateEdge * MinEdgeRatio;
 
-        // 粗搜步长 2，再在最优点 ±2 内精搜，兼顾速度与精度。
+        // 一次性构建区域梯度能量积分图，之后任意候选矩形的边缘能量都是 O(1)。
+        var integral = BuildGradientIntegral(area, areaWidth, areaHeight);
+        var stride = areaWidth + 1;
+
+        // 搜索窗口中心（= 录制坐标在区域内的位置），用于给远处候选加距离惩罚。
+        var centerInAreaX = (areaWidth - tw) / 2;
+        var centerInAreaY = (areaHeight - th) / 2;
+
+        double bestMae = double.MaxValue;
+        double bestRank = double.MaxValue;
+        int bestX = 0;
+        int bestY = 0;
+
+        // ---- 粗搜步长 2：先过边缘门控（O(1)），再做 MAE（O(n)） ----
         for (var y = 0; y <= maxY; y += 2)
         {
             for (var x = 0; x <= maxX; x += 2)
             {
-                var score = Score(area, areaWidth, tpl, tw, th, x, y);
-                if (score < best)
+                var edge = RectEdgeSum(integral, stride, x, y, x + tw, y + th);
+                if (edge < minEdge)
                 {
-                    best = score;
+                    continue;
+                }
+                var mae = ComputeMae(area, areaWidth, tpl, tw, th, x, y);
+                var rank = mae + DistancePenalty(x, y, centerInAreaX, centerInAreaY);
+                if (rank < bestRank)
+                {
+                    bestRank = rank;
+                    bestMae = mae;
                     bestX = x;
                     bestY = y;
                 }
             }
         }
+
+        if (bestRank == double.MaxValue)
+        {
+            return null; // 全区域都是纯色，没有任何候选通过边缘门控
+        }
+
+        // ---- 精搜 ±2 ----
         for (var y = Math.Max(0, bestY - 2); y <= Math.Min(maxY, bestY + 2); y++)
         {
             for (var x = Math.Max(0, bestX - 2); x <= Math.Min(maxX, bestX + 2); x++)
             {
-                var score = Score(area, areaWidth, tpl, tw, th, x, y);
-                if (score < best)
+                var mae = ComputeMae(area, areaWidth, tpl, tw, th, x, y);
+                var rank = mae + DistancePenalty(x, y, centerInAreaX, centerInAreaY);
+                if (rank < bestRank)
                 {
-                    best = score;
+                    bestRank = rank;
+                    bestMae = mae;
                     bestX = x;
                     bestY = y;
                 }
             }
         }
 
-        return new MatchResult(areaLeft + bestX + tw / 2, areaTop + bestY + th / 2, best);
-    }
-
-    /// <summary>最近邻缩放灰度模板。上采样/下采样均适用，尺度差异不大时误差可控。</summary>
-    private static byte[]? ScaleTemplate(byte[] src, int srcW, int srcH, int dstW, int dstH)
-    {
-        if (dstW <= 0 || dstH <= 0 || srcW <= 0 || srcH <= 0 || src.Length < srcW * srcH)
+        if (bestMae > AcceptMAE)
         {
             return null;
         }
-        if (dstW == srcW && dstH == srcH)
-        {
-            return src;
-        }
-        var dst = new byte[dstW * dstH];
-        for (var y = 0; y < dstH; y++)
-        {
-            var sy = Math.Min(srcH - 1, (int)((long)y * srcH / dstH));
-            var srcRow = sy * srcW;
-            var dstRow = y * dstW;
-            for (var x = 0; x < dstW; x++)
-            {
-                var sx = Math.Min(srcW - 1, (int)((long)x * srcW / dstW));
-                dst[dstRow + x] = src[srcRow + sx];
-            }
-        }
-        return dst;
+
+        return new MatchResult(areaLeft + bestX + tw / 2, areaTop + bestY + th / 2, bestMae);
     }
 
-    private static double Score(byte[] area, int areaWidth, byte[] template, int tw, int th, int offsetX, int offsetY)
+    /// <summary>
+    /// 距离惩罚：离录制坐标越远，排序代价越高，避免跳到远处"灰度更接近但结构不符"的区域。
+    /// 系数 0.05：偏离 300px 相当于多 15 个灰度差，只在两者相差悬殊时生效。
+    /// </summary>
+    private static double DistancePenalty(int x, int y, int centerX, int centerY)
+    {
+        var dx = x - centerX;
+        var dy = y - centerY;
+        return 0.05 * Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    /// <summary>MAE（Mean Absolute Error），返回灰度级差 / 像素。</summary>
+    private static double ComputeMae(byte[] area, int areaWidth, byte[] tpl, int tw, int th, int ox, int oy)
     {
         long sum = 0;
         for (var y = 0; y < th; y++)
         {
-            var areaRow = (offsetY + y) * areaWidth + offsetX;
-            var templateRow = y * tw;
+            var areaRow = (oy + y) * areaWidth + ox;
+            var tplRow = y * tw;
             for (var x = 0; x < tw; x++)
             {
-                var diff = area[areaRow + x] - template[templateRow + x];
-                sum += diff < 0 ? -diff : diff;
+                var d = area[areaRow + x] - tpl[tplRow + x];
+                sum += d < 0 ? -d : d;
             }
         }
         return (double)sum / (tw * th);
+    }
+
+    /// <summary>
+    /// 区域梯度能量积分图：I[(y+1)*stride + (x+1)] = sum_{j<=y,i<=x} |dx|+|dy|。
+    /// 之后任意矩形 [x0,x1)×[y0,y1) 的边缘能量 O(1) 求得。
+    /// </summary>
+    private static long[] BuildGradientIntegral(byte[] px, int w, int h)
+    {
+        var stride = w + 1;
+        var integral = new long[(w + 1) * (h + 1)];
+        for (var y = 0; y < h; y++)
+        {
+            long rowSum = 0;
+            var rowBase = y * w;
+            var upBase = (y > 0 ? y - 1 : y) * w;
+            var downBase = (y < h - 1 ? y + 1 : y) * w;
+            for (var x = 0; x < w; x++)
+            {
+                var l = px[rowBase + (x > 0 ? x - 1 : x)];
+                var r = px[rowBase + (x < w - 1 ? x + 1 : x)];
+                var u = px[upBase + x];
+                var d = px[downBase + x];
+                var gx = r - l;
+                var gy = d - u;
+                var g = (gx < 0 ? -gx : gx) + (gy < 0 ? -gy : gy);
+                rowSum += g;
+                integral[(y + 1) * stride + (x + 1)] = integral[y * stride + (x + 1)] + rowSum;
+            }
+        }
+        return integral;
+    }
+
+    private static long RectEdgeSum(long[] integral, int stride, int x0, int y0, int x1, int y1)
+    {
+        return integral[y1 * stride + x1]
+             - integral[y0 * stride + x1]
+             - integral[y1 * stride + x0]
+             + integral[y0 * stride + x0];
+    }
+
+    /// <summary>计算一块灰度图的梯度能量（|dx|+|dy| 之和）。</summary>
+    private static long ComputeEdgeSum(byte[] px, int w, int h)
+    {
+        long sum = 0;
+        for (var y = 0; y < h; y++)
+        {
+            var rowBase = y * w;
+            var upBase = (y > 0 ? y - 1 : y) * w;
+            var downBase = (y < h - 1 ? y + 1 : y) * w;
+            for (var x = 0; x < w; x++)
+            {
+                var l = px[rowBase + (x > 0 ? x - 1 : x)];
+                var r = px[rowBase + (x < w - 1 ? x + 1 : x)];
+                var u = px[upBase + x];
+                var d = px[downBase + x];
+                var gx = r - l;
+                var gy = d - u;
+                sum += (gx < 0 ? -gx : gx) + (gy < 0 ? -gy : gy);
+            }
+        }
+        return sum;
     }
 }

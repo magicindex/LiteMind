@@ -324,7 +324,8 @@ public sealed class StepExecutor
 
     /// <summary>
     /// 用录制时的参考图在目标坐标附近搜索真实按钮位置，校正落点。
-    /// 搜索半径 60px、多尺度匹配（见 WindowsScreenMatcher），可应对窗口位移与缩放比变化。
+    /// 搜索半径 150px 覆盖弹窗位置小幅移动；固定尺度匹配（见 WindowsScreenMatcher），
+    /// 阈值 40 以内均视为有效命中（灰度平均差 ≤ 40/像素）。
     /// </summary>
     private (bool Corrected, int X, int Y) CorrectByTemplate(StepDoc step, int x, int y)
     {
@@ -339,8 +340,12 @@ public sealed class StepExecutor
         try
         {
             var template = Convert.FromBase64String(templateBase64);
-            var hit = _matcher.Match(template, templateWidth, templateHeight, x, y, 60);
-            if (hit != null && hit.Score <= 28)
+            // 半径 300：实测弹窗位移常超过 150（旧日志里校正距离正好卡在 ±150 边界，
+            // 说明真实按钮被搜索窗口裁掉了）；固定尺度下用积分图做边缘门控，扩大半径开销可控。
+            const int searchRadius = 300;
+            const double acceptThreshold = 45.0;
+            var hit = _matcher.Match(template, templateWidth, templateHeight, x, y, searchRadius);
+            if (hit != null && hit.Score <= acceptThreshold)
             {
                 if (Math.Abs(hit.X - x) + Math.Abs(hit.Y - y) > 3)
                 {
@@ -351,6 +356,11 @@ public sealed class StepExecutor
             if (hit != null)
             {
                 _log($"[找图] {step.Name} 未找到足够相似的按钮（误差 {hit.Score:0.0}），使用原坐标");
+            }
+            else
+            {
+                // 模板无足够边缘（纯色块）或搜索区内没有结构相近的候选，无法校正。
+                _log($"[找图] {step.Name} 参考图特征不足或无候选，使用原坐标 ({x},{y})");
             }
         }
         catch (FormatException)

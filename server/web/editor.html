@@ -213,7 +213,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
 .block.dragging { opacity: .4; }
 .block.drop-before { box-shadow: 0 -2px 0 0 var(--accent); }
 .block.drop-after { box-shadow: 0 2px 0 0 var(--accent); }
-.block-main { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 9px 10px 9px 12px; }
+.block-main { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: stretch; }
+.block-index { display: flex; align-items: center; justify-content: center; min-width: 0; border-right: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border)); color: var(--accent); font-size: 22px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; text-align: center; user-select: none; }
+.block-content { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 9px 10px 9px 12px; }
 .t-click { --accent: var(--c-click); }
 .t-text { --accent: var(--c-text); }
 .t-hotkey { --accent: var(--c-hotkey); }
@@ -234,6 +236,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
 }
 .blk-label { color: var(--muted); font-size: 12px; }
 .blk-badge { font-size: 10px; line-height: 1; padding: 3px 6px; border-radius: 999px; background: rgba(255, 255, 255, .22); color: #fff; border: 1px solid rgba(255, 255, 255, .45); }
+.blk-icon-toggle { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-muted); color: #9aa6a0; cursor: pointer; }
+.blk-icon-toggle.on { background: #fff; color: #12a56b; border-color: color-mix(in srgb, #12a56b 45%, transparent); }
+.blk-icon-toggle:hover, .blk-btn:hover { background: var(--surface); border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); color: var(--accent); }
+.blk-icon-toggle:focus-visible, .blk-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 1px; }
 .blk-field {
   width: auto;
   padding: 4px 9px;
@@ -305,28 +311,44 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
 }
 .delay-steps button + button { border-top: 1px solid var(--border); }
 .delay-steps button:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
-.blk-textarea { min-height: 28px; height: 28px; resize: vertical; line-height: 1.35; border-radius: 8px; font-family: inherit; }
 .blk-btn {
-  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 2px 8px;
-  background: transparent;
+  background: var(--surface-muted);
   color: var(--muted);
   font-size: 12px;
   cursor: pointer;
 }
-.blk-btn:hover { background: var(--surface-muted); border-color: var(--border); color: var(--text); }
+.blk-icon-btn { width: 24px; padding: 0; }
 .block-main .spacer { flex: 1; }
-.block-detail { border-top: 1px solid var(--border); background: var(--surface-muted); padding: 14px; }
-.block-body { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 14px; align-items: start; }
-.block-body label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; line-height: 1.3; white-space: nowrap; }
-.block-body label.check { display: flex; align-items: center; gap: 8px; }
-.block-body label.check input { width: 16px; height: 16px; margin: 0; }
-.block-body .wide { grid-column: 1 / -1; white-space: normal; }
-.block-body input, .block-body select, .block-body textarea { padding: 8px 10px; background: var(--surface); }
-.block-body input[data-kind="int"] { text-align: center; }
-.block-body textarea { min-height: 66px; font-family: inherit; }
+.block-detail { margin-left: 46px; border-top: 1px solid var(--border); background: var(--surface-muted); padding: 14px 16px; }
+.block-body { display: flex; flex-direction: column; gap: 12px; }
+.detail-common { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 14px; }
+.detail-common > .detail-title { margin-right: 6px; padding-bottom: 9px; }
+.detail-section { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.detail-title { color: var(--accent); font-size: 11px; font-weight: 650; letter-spacing: .04em; }
+.detail-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.detail-note { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.block-body label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 12px; line-height: 1.3; white-space: normal; }
+.block-body .wide { width: 100%; white-space: normal; }
+.block-body input, .block-body select, .block-body textarea { height: 34px; min-width: 0; padding: 6px 9px; background: var(--surface); }
+.block-body input:not([type="checkbox"]):not([data-kind="int"]) { width: 220px; }
+.block-body input[data-kind="int"] { width: 96px; text-align: center; }
+.block-body select { width: 132px; }
+.block-body .wide input, .block-body .wide select, .block-body .wide textarea { width: 100%; }
+.block-body textarea { height: auto; min-height: 76px; padding: 8px 10px; resize: vertical; font-family: inherit; }
 .block-json { margin: 0; padding: 10px 0; font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px; white-space: pre-wrap; color: var(--muted); }
+.delete-toast { position: fixed; right: 20px; bottom: 20px; z-index: 70; display: flex; align-items: center; gap: 10px; max-width: min(480px, calc(100vw - 32px)); padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 32px rgba(16, 24, 20, .18); color: var(--text); font-size: 13px; }
+.delete-toast[hidden] { display: none; }
+.delete-toast > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.delete-toast > button { flex: none; }
 .hint { color: var(--muted); font-size: 12px; }
 @media (max-width: 760px) {
   .scratch { grid-template-columns: 1fr; }
@@ -336,7 +358,13 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
   .header-inner { padding: 10px 14px; }
   main { padding: 14px; }
   .brand span { display: none; }
-  .block-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .block-detail { padding: 12px; }
+}
+@media (max-width: 560px) {
+  .detail-common > .detail-title { width: 100%; padding-bottom: 0; }
+  .block-body .detail-fields label { width: 100%; }
+  .block-body .detail-fields input, .block-body .detail-fields select { width: 100%; }
+  .delete-toast { right: 16px; bottom: 16px; left: 16px; max-width: none; }
 }
 .ctx-menu {
   position: fixed;
@@ -368,6 +396,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
 .ctx-sep { height: 1px; margin: 4px 6px; background: var(--border); }
 .send-modal { position: fixed; inset: 0; background: rgba(11, 27, 20, .38); display: grid; place-items: center; padding: 20px; z-index: 60; }
 .send-modal[hidden] { display: none; }
+#appDialog { z-index: 100; }
+#appDialogCancel[hidden] { display: none; }
+#appDialogMessage { margin: 0; color: var(--text); font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .send-card { width: min(420px, 100%); background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
 .send-card h3 { margin: 0 0 6px; font-size: 15px; }
 .send-clients { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow: auto; margin: 10px 0; }
@@ -427,6 +458,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
           <span><span id="blockCount">0 块</span> · 拖动 ⠿ 排序</span>
           <label class="batch-delay">一键延时 <input id="batchDelay" type="number" min="1000" step="500" value="1000"> ms</label>
           <button id="applyBatchDelay" class="btn ghost small">应用到全部</button>
+          <button id="renumberBlocks" class="btn ghost small" title="按当前顺序重编号并保存，客户端后续同步或接收新任务时使用新顺序">重编号</button>
         </span>
       </div>
       <div id="blocks" class="blocks"></div>
@@ -452,6 +484,21 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
 </div>
 
 <div id="blockMenu" class="ctx-menu" hidden></div>
+<div id="deleteToast" class="delete-toast" role="status" aria-live="polite" hidden>
+  <span id="deleteToastText"></span>
+  <button id="undoDelete" class="btn small" type="button">撤销</button>
+  <button id="dismissDelete" class="blk-btn blk-icon-btn" type="button" title="关闭并放弃撤销">✕</button>
+</div>
+<div id="appDialog" class="send-modal" hidden>
+  <div class="send-card" role="dialog" aria-modal="true" aria-labelledby="appDialogTitle" aria-describedby="appDialogMessage">
+    <h3 id="appDialogTitle">提示</h3>
+    <p id="appDialogMessage"></p>
+    <div class="send-actions">
+      <button id="appDialogCancel" class="btn ghost small" type="button">取消</button>
+      <button id="appDialogOk" class="btn small" type="button">确定</button>
+    </div>
+  </div>
+</div>
 
 <script>
 const LM_BASE = location.pathname.replace(/\/editor$/, '').replace(/\/+$/, '');
@@ -464,12 +511,12 @@ const iconLink = document.querySelector('link[rel="icon"]');
 if (iconLink) {
   iconLink.href = LM_BASE + '/icon.png?v=2';
 }
-const state = { projectId: null, steps: [], expanded: new WeakSet(), dragIndex: null, captureIndex: null, clipboard: null, menuIndex: null };
+const state = { projectId: null, steps: [], expanded: new WeakSet(), blockNumbers: new WeakMap(), nextBlockNumber: 1, dragIndex: null, captureIndex: null, clipboard: null, menuIndex: null, lastDeleted: null };
 
 const STEP_TYPES = {
   click: {
     make: () => ({
-      type: 'click', name: '单击', enabled: true,
+      type: 'click', name: '左键', enabled: true,
       params: { button: 'left', clicks: 1 },
       locator: { mode: 'absolute', absolute: { x: 0, y: 0 }, offset: { dx: 0, dy: 0 }, window: { titleRegex: '', className: '', process: '' } },
       timing: { delayMs: 1000, afterMs: 0 }
@@ -477,7 +524,7 @@ const STEP_TYPES = {
   },
   click2: {
     make: () => ({
-      type: 'click', name: '双击', enabled: true,
+      type: 'click', name: '左键', enabled: true,
       params: { button: 'left', clicks: 2 },
       locator: { mode: 'absolute', absolute: { x: 0, y: 0 }, offset: { dx: 0, dy: 0 }, window: { titleRegex: '', className: '', process: '' } },
       timing: { delayMs: 1000, afterMs: 0 }
@@ -487,7 +534,7 @@ const STEP_TYPES = {
     make: () => ({ type: 'text', name: '文本', enabled: true, params: { via: 'paste', content: '' }, timing: { delayMs: 1000, afterMs: 200 } })
   },
   hotkey: {
-    make: () => ({ type: 'hotkey', name: '快捷键', enabled: true, params: { keys: ['ctrl', 'c'] }, timing: { delayMs: 1000, afterMs: 0 } })
+    make: () => ({ type: 'hotkey', name: 'ctrl+c', enabled: true, params: { keys: ['ctrl', 'c'] }, timing: { delayMs: 1000, afterMs: 0 } })
   },
   wait: {
     make: () => ({ type: 'wait', name: '等待', enabled: true, params: { ms: 500 }, timing: { delayMs: 1000, afterMs: 0 } })
@@ -497,7 +544,7 @@ const STEP_TYPES = {
   },
   drag: {
     make: () => ({
-      type: 'drag', name: '鼠标拖动', enabled: true,
+      type: 'drag', name: '左键', enabled: true,
       params: { button: 'left', dx: 200, dy: 0, durationMs: 600, path: '' },
       locator: { mode: 'absolute', absolute: { x: 0, y: 0 }, offset: { dx: 0, dy: 0 }, window: { titleRegex: '', className: '', process: '' } },
       timing: { delayMs: 1000, afterMs: 150 }
@@ -528,6 +575,52 @@ async function api(path, options = {}) {
   return res.status === 204 ? null : res.json();
 }
 
+let appDialogResolve = null;
+let appDialogPreviousFocus = null;
+
+function showAppDialog(message, requireConfirm) {
+  const modal = document.getElementById('appDialog');
+  if (appDialogResolve) {
+    appDialogResolve(false);
+    appDialogResolve = null;
+  }
+  appDialogPreviousFocus = document.activeElement;
+  document.getElementById('appDialogTitle').textContent = requireConfirm ? '请确认' : '提示';
+  document.getElementById('appDialogMessage').textContent = String(message ?? '');
+  document.getElementById('appDialogCancel').hidden = !requireConfirm;
+  document.getElementById('appDialogOk').textContent = requireConfirm ? '确定' : '知道了';
+  modal.hidden = false;
+  document.getElementById('appDialogOk').focus();
+  return new Promise((resolve) => { appDialogResolve = resolve; });
+}
+
+function closeAppDialog(result) {
+  const modal = document.getElementById('appDialog');
+  if (modal.hidden) return;
+  modal.hidden = true;
+  const resolve = appDialogResolve;
+  const previousFocus = appDialogPreviousFocus;
+  appDialogResolve = null;
+  appDialogPreviousFocus = null;
+  if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus();
+  if (resolve) resolve(result);
+}
+
+function showAlert(message) { return showAppDialog(message, false); }
+function showConfirm(message) { return showAppDialog(message, true); }
+
+document.getElementById('appDialogOk').addEventListener('click', () => closeAppDialog(true));
+document.getElementById('appDialogCancel').addEventListener('click', () => closeAppDialog(false));
+document.getElementById('appDialog').addEventListener('click', (event) => {
+  if (event.target === event.currentTarget) closeAppDialog(false);
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !document.getElementById('appDialog').hidden) {
+    event.preventDefault();
+    closeAppDialog(false);
+  }
+});
+
 function getPath(obj, path) {
   return path.split('.').reduce((acc, key) => (acc == null ? undefined : acc[key]), obj);
 }
@@ -549,10 +642,15 @@ function toInt(value, fallback) {
 
 function localizeName(name) {
   if (!name) return name || '';
-  return String(name).replace(/^(点击|双击|拖动)\s*(left|right|middle)/i, (match, verb, button) => {
-    const label = { left: '左键', right: '右键', middle: '中键' }[button.toLowerCase()] || button;
-    return verb + label;
-  });
+  const text = String(name).trim().replace(/^快捷键\s*/, '').trim();
+  // 类型标签已经表达动作，名称只保留按键、坐标或快捷键内容。
+  if (/^(?:鼠标)?(?:点击|单击|双击|拖动)$/.test(text)) return '左键';
+  const match = text.match(/^(?:鼠标)?(?:点击|单击|双击|拖动)\s*(左键|右键|中键|left|right|middle)(?:\s*[(（]\s*([^()（）]*?)\s*[)）])?\s*$/i)
+    || text.match(/^[（(](左键|右键|中键)(?:[（(]\s*([^()（）]*?)\s*[)）])?[)）]$/);
+  if (!match) return text;
+  const button = { left: '左键', right: '右键', middle: '中键' }[match[1].toLowerCase()] || match[1];
+  const detail = (match[2] || '').trim();
+  return button + (detail ? ' ' + detail : '');
 }
 
 function normalizeSteps(steps) {
@@ -562,6 +660,9 @@ function normalizeSteps(steps) {
     step.timing = step.timing && typeof step.timing === 'object' ? step.timing : {};
     step.timing.delayMs = Math.max(1000, Number(step.timing.delayMs) || 1000);
     step.name = localizeName(step.name);
+    if (step.type === 'hotkey' && !step.name && Array.isArray(step.params.keys)) {
+      step.name = step.params.keys.join('+');
+    }
     if (step.enabled === undefined) step.enabled = true;
     if (step.type === 'click' || step.type === 'drag') {
       step.locator = step.locator && typeof step.locator === 'object' ? step.locator : {};
@@ -590,66 +691,78 @@ function selectField(idx, label, path, value, options) {
   return `<label class="label">${label}<select data-idx="${idx}" data-path="${path}" data-kind="select">${opts}</select></label>`;
 }
 
+function detailCommon(step, idx) {
+  return `<div class="detail-common"><span class="detail-title">执行</span>
+    ${textField(idx, '后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' })}</div>`;
+}
+
+function detailSection(title, content) {
+  return `<section class="detail-section"><span class="detail-title">${title}</span><div class="detail-fields">${content}</div></section>`;
+}
+
 function blockBody(step, idx) {
-  let html = `<label class="label check">是否启用<input type="checkbox" data-idx="${idx}" data-path="enabled" data-kind="bool"${step.enabled === false ? '' : ' checked'}></label>`;
+  const common = detailCommon(step, idx);
   if (step.type === 'click') {
     const mode = getPath(step, 'locator.mode') || 'absolute';
-    html += selectField(idx, '鼠标按键', 'params.button', getPath(step, 'params.button') || 'left', [['left', '左键'], ['right', '右键'], ['middle', '中键']]);
-    html += selectField(idx, '点击方式', 'params.clicks', getPath(step, 'params.clicks') ?? 1, clickModeOptions(getPath(step, 'params.clicks')));
-    html += textField(idx, '延时执行 (ms，最低 1000)', 'timing.delayMs', getPath(step, 'timing.delayMs') ?? 1000, { kind: 'int' });
-    html += textField(idx, '节点后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' });
-    html += selectField(idx, '定位方式', 'locator.mode', mode, [['absolute', '绝对坐标'], ['window', '窗口相对']]);
+    let basic = selectField(idx, '按键', 'params.button', getPath(step, 'params.button') || 'left', [['left', '左键'], ['right', '右键'], ['middle', '中键']]);
+    basic += selectField(idx, '方式', 'params.clicks', getPath(step, 'params.clicks') ?? 1, clickModeOptions(getPath(step, 'params.clicks')));
+    let locator = selectField(idx, '定位', 'locator.mode', mode, [['absolute', '绝对坐标'], ['window', '窗口相对']]);
     if (mode === 'window') {
-      html += textField(idx, '窗口标题（包含匹配）', 'locator.window.titleRegex', getPath(step, 'locator.window.titleRegex') || '', { wide: true });
-      html += textField(idx, '窗口类名', 'locator.window.className', getPath(step, 'locator.window.className') || '');
-      html += textField(idx, '进程名', 'locator.window.process', getPath(step, 'locator.window.process') || '');
-      html += textField(idx, '相对 X', 'locator.offset.dx', getPath(step, 'locator.offset.dx') ?? 0, { kind: 'int' });
-      html += textField(idx, '相对 Y', 'locator.offset.dy', getPath(step, 'locator.offset.dy') ?? 0, { kind: 'int' });
+      locator += textField(idx, '窗口标题', 'locator.window.titleRegex', getPath(step, 'locator.window.titleRegex') || '', { wide: true, placeholder: '包含匹配' });
+      locator += textField(idx, '窗口类名', 'locator.window.className', getPath(step, 'locator.window.className') || '');
+      locator += textField(idx, '进程名', 'locator.window.process', getPath(step, 'locator.window.process') || '');
+      locator += textField(idx, '偏移 X', 'locator.offset.dx', getPath(step, 'locator.offset.dx') ?? 0, { kind: 'int' });
+      locator += textField(idx, '偏移 Y', 'locator.offset.dy', getPath(step, 'locator.offset.dy') ?? 0, { kind: 'int' });
     } else {
-      html += textField(idx, '绝对 X', 'locator.absolute.x', getPath(step, 'locator.absolute.x') ?? 0, { kind: 'int' });
-      html += textField(idx, '绝对 Y', 'locator.absolute.y', getPath(step, 'locator.absolute.y') ?? 0, { kind: 'int' });
+      locator += textField(idx, '坐标 X', 'locator.absolute.x', getPath(step, 'locator.absolute.x') ?? 0, { kind: 'int' });
+      locator += textField(idx, '坐标 Y', 'locator.absolute.y', getPath(step, 'locator.absolute.y') ?? 0, { kind: 'int' });
     }
-  } else if (step.type === 'text') {
-    html += selectField(idx, '输入方式', 'params.via', getPath(step, 'params.via') || 'paste', [['paste', '剪贴板粘贴'], ['type', '逐字输入']]);
-    html += textField(idx, '节点后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' });
-    html += textAreaField(idx, '文本内容', 'params.content', getPath(step, 'params.content') || '');
-  } else if (step.type === 'hotkey') {
-    const keys = getPath(step, 'params.keys');
-    html += textField(idx, '按键组合', 'params.keys', Array.isArray(keys) ? keys.join(', ') : '', { kind: 'keys', wide: true, placeholder: '如 ctrl, shift, s' });
-    html += textField(idx, '节点后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' });
-  } else if (step.type === 'drag') {
-    const mode = getPath(step, 'locator.mode') || 'absolute';
-    html += selectField(idx, '鼠标按键', 'params.button', getPath(step, 'params.button') || 'left', [['left', '左键'], ['right', '右键'], ['middle', '中键']]);
-    html += textField(idx, '起点 X', 'locator.absolute.x', getPath(step, 'locator.absolute.x') ?? 0, { kind: 'int' });
-    html += textField(idx, '起点 Y', 'locator.absolute.y', getPath(step, 'locator.absolute.y') ?? 0, { kind: 'int' });
-    html += textField(idx, '水平位移 dx', 'params.dx', getPath(step, 'params.dx') ?? 0, { kind: 'int' });
-    html += textField(idx, '垂直位移 dy', 'params.dy', getPath(step, 'params.dy') ?? 0, { kind: 'int' });
-    html += textField(idx, '拖动时长 (ms)', 'params.durationMs', getPath(step, 'params.durationMs') ?? 600, { kind: 'int' });
-    html += textField(idx, '路径点（可选）', 'params.path', getPath(step, 'params.path') || '', { wide: true, placeholder: '相对起点，如 0,120;120,120' });
-    html += textField(idx, '节点后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' });
-    html += selectField(idx, '定位方式', 'locator.mode', mode, [['absolute', '绝对坐标'], ['window', '窗口相对']]);
-    if (mode === 'window') {
-      html += textField(idx, '窗口标题（包含匹配）', 'locator.window.titleRegex', getPath(step, 'locator.window.titleRegex') || '', { wide: true });
-      html += textField(idx, '窗口类名', 'locator.window.className', getPath(step, 'locator.window.className') || '');
-      html += textField(idx, '进程名', 'locator.window.process', getPath(step, 'locator.window.process') || '');
-      html += textField(idx, '相对 X', 'locator.offset.dx', getPath(step, 'locator.offset.dx') ?? 0, { kind: 'int' });
-      html += textField(idx, '相对 Y', 'locator.offset.dy', getPath(step, 'locator.offset.dy') ?? 0, { kind: 'int' });
-    }
-    if (getPath(step, 'params.template')) {
-      html += `<div class="hint wide">已保存 40×24 按钮参考图，执行时会在 ±48px 范围自动找图校正弹窗偏移。</div>`;
-      html += `<button class="blk-btn" data-act="clearTemplate" data-idx="${idx}">清除参考图</button>`;
-    }
-  } else if (step.type === 'wait') {
-    html += textField(idx, '等待时长 (ms)', 'params.ms', getPath(step, 'params.ms') ?? 500, { kind: 'int' });
-    html += textField(idx, '节点后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' });
-  } else if (step.type === 'mouse_home') {
-    html += textField(idx, '归零 X', 'params.x', getPath(step, 'params.x') ?? 0, { kind: 'int' });
-    html += textField(idx, '归零 Y', 'params.y', getPath(step, 'params.y') ?? 0, { kind: 'int' });
-    html += textField(idx, '节点后等待 (ms)', 'timing.afterMs', getPath(step, 'timing.afterMs') ?? 0, { kind: 'int' });
-  } else {
-    html += `<pre class="block-json wide">${esc(JSON.stringify(step, null, 2))}</pre>`;
+    return common + detailSection('点击设置', basic) + detailSection('定位方式', locator);
   }
-  return html;
+  if (step.type === 'drag') {
+    const mode = getPath(step, 'locator.mode') || 'absolute';
+    let basic = selectField(idx, '按键', 'params.button', getPath(step, 'params.button') || 'left', [['left', '左键'], ['right', '右键'], ['middle', '中键']]);
+    basic += textField(idx, '起点 X', 'locator.absolute.x', getPath(step, 'locator.absolute.x') ?? 0, { kind: 'int' });
+    basic += textField(idx, '起点 Y', 'locator.absolute.y', getPath(step, 'locator.absolute.y') ?? 0, { kind: 'int' });
+    basic += textField(idx, '位移 X', 'params.dx', getPath(step, 'params.dx') ?? 0, { kind: 'int' });
+    basic += textField(idx, '位移 Y', 'params.dy', getPath(step, 'params.dy') ?? 0, { kind: 'int' });
+    basic += textField(idx, '时长 (ms)', 'params.durationMs', getPath(step, 'params.durationMs') ?? 600, { kind: 'int' });
+    basic += textField(idx, '路径点', 'params.path', getPath(step, 'params.path') || '', { wide: true, placeholder: '可选，相对起点，如 0,120;120,120' });
+    let locator = selectField(idx, '定位', 'locator.mode', mode, [['absolute', '绝对坐标'], ['window', '窗口相对']]);
+    if (mode === 'window') {
+      locator += textField(idx, '窗口标题', 'locator.window.titleRegex', getPath(step, 'locator.window.titleRegex') || '', { wide: true, placeholder: '包含匹配' });
+      locator += textField(idx, '窗口类名', 'locator.window.className', getPath(step, 'locator.window.className') || '');
+      locator += textField(idx, '进程名', 'locator.window.process', getPath(step, 'locator.window.process') || '');
+      locator += textField(idx, '偏移 X', 'locator.offset.dx', getPath(step, 'locator.offset.dx') ?? 0, { kind: 'int' });
+      locator += textField(idx, '偏移 Y', 'locator.offset.dy', getPath(step, 'locator.offset.dy') ?? 0, { kind: 'int' });
+    }
+    let result = common + detailSection('拖动设置', basic) + detailSection('定位方式', locator);
+    if (getPath(step, 'params.template')) {
+      const template = `<div class="detail-note wide">已保存按钮参考图，执行时自动找图校正位置。</div><div class="wide"><button class="blk-btn" data-act="clearTemplate" data-idx="${idx}">清除参考图</button></div>`;
+      result += detailSection('找图参考', template);
+    }
+    return result;
+  }
+  if (step.type === 'text') {
+    let basic = selectField(idx, '输入方式', 'params.via', getPath(step, 'params.via') || 'paste', [['paste', '剪贴板粘贴'], ['type', '逐字输入']]);
+    basic += textAreaField(idx, '内容', 'params.content', getPath(step, 'params.content') || '');
+    return common + detailSection('文本设置', basic);
+  }
+  if (step.type === 'hotkey') {
+    const keys = getPath(step, 'params.keys');
+    const basic = textField(idx, '按键组合', 'params.keys', Array.isArray(keys) ? keys.join(', ') : '', { kind: 'keys', wide: true, placeholder: '如 ctrl, shift, s' });
+    return common + detailSection('快捷键', basic);
+  }
+  if (step.type === 'wait') {
+    const basic = textField(idx, '等待 (ms)', 'params.ms', getPath(step, 'params.ms') ?? 500, { kind: 'int' });
+    return common + detailSection('等待设置', basic);
+  }
+  if (step.type === 'mouse_home') {
+    let basic = textField(idx, '坐标 X', 'params.x', getPath(step, 'params.x') ?? 0, { kind: 'int' });
+    basic += textField(idx, '坐标 Y', 'params.y', getPath(step, 'params.y') ?? 0, { kind: 'int' });
+    return common + detailSection('归零位置', basic);
+  }
+  return common + detailSection('节点数据', `<pre class="block-json wide">${esc(JSON.stringify(step, null, 2))}</pre>`);
 }
 
 function inlineInput(idx, path, value, kind, extra = '', placeholder = '') {
@@ -702,21 +815,21 @@ function delayEditor(idx, ms) {
 
 function blockMain(step, idx, expanded) {
   const labels = { click: '单击', text: '文本', hotkey: '快捷键', wait: '等待', mouse_home: '归零', drag: '拖动' };
-  let html = `<span class="grip" draggable="true" data-idx="${idx}" title="拖动排序">⠿</span>`;
+  // 编号跟随卡片，拖拽不自动改变；只有点击“重编号”才按当前顺序整理。
+  if (!state.blockNumbers.has(step)) state.blockNumbers.set(step, state.nextBlockNumber++);
+  const blockNumber = state.blockNumbers.get(step);
+  let html = `<span class="block-index">${blockNumber}</span><div class="block-content"><span class="grip" draggable="true" data-idx="${idx}" title="拖动排序">⠿</span>`;
   const typeLabel = step.type === 'click'
     ? clickTypeLabel(getPath(step, 'params.clicks') ?? 1)
     : (labels[step.type] || step.type || '节点');
   html += `<span class="type-pill">${esc(typeLabel)}</span>`;
-  html += `<input class="blk-field blk-name" data-idx="${idx}" data-path="name" data-kind="text" value="${esc(step.name || '')}" placeholder="节点名称" title="节点名称">`;
+  const nameClass = step.type === 'text' ? 'blk-name blk-wide' : 'blk-name';
+  html += `<input class="blk-field ${nameClass}" data-idx="${idx}" data-path="name" data-kind="text" value="${esc(step.name || '')}" placeholder="节点名称" title="节点名称">`;
   if (step.type === 'click') {
     html += inlineSelect(idx, 'params.button', getPath(step, 'params.button') || 'left', [['left', '左键'], ['right', '右键'], ['middle', '中键']]);
     html += inlineSelect(idx, 'params.clicks', getPath(step, 'params.clicks') ?? 1, clickModeOptions(getPath(step, 'params.clicks')));
-    if (getPath(step, 'params.template')) {
-      html += `<span class="blk-badge" title="执行时会在 ±48px 范围自动找图校正偏移">找图</span>`;
-    }
   } else if (step.type === 'text') {
     html += inlineSelect(idx, 'params.via', getPath(step, 'params.via') || 'paste', [['paste', '粘贴'], ['type', '输入']]);
-    html += `<textarea class="blk-field blk-textarea blk-wide" data-idx="${idx}" data-path="params.content" data-kind="text" rows="1" placeholder="要粘贴的文本">${esc(getPath(step, 'params.content') || '')}</textarea>`;
   } else if (step.type === 'hotkey') {
     const keys = getPath(step, 'params.keys');
     const label = Array.isArray(keys) && keys.length ? keys.join(' + ') : '点击拾取按键';
@@ -734,10 +847,22 @@ function blockMain(step, idx, expanded) {
     html += `<span class="blk-label">暂不支持可视化编辑</span>`;
   }
   html += delayEditor(idx, getPath(step, 'timing.delayMs'));
-  html += `<span class="spacer"></span>
-    <button class="blk-btn" data-act="details" data-idx="${idx}">${expanded ? '收起' : '详情'}</button>
-    <button class="blk-btn" data-act="dup" data-idx="${idx}" title="复制">⧉</button>
-    <button class="blk-btn" data-act="del" data-idx="${idx}" title="删除">✕</button>`;
+  // 右下角操作区：找图开关与后续按钮统一放这里。
+  let actionExtra = '';
+  if (step.type === 'click' || step.type === 'drag') {
+    const findOn = getPath(step, 'params.findImage') !== false;
+    actionExtra = `<button class="blk-icon-toggle ${findOn ? 'on' : 'off'}" data-act="findimage" data-idx="${idx}" title="找图定位：${findOn ? '开（按录制模板微调落点）' : '关（严格按录制坐标执行）'}">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M15.5 15.5 21 21"></path></svg>
+    </button>`;
+  }
+  const enabled = step.enabled !== false;
+  const enabledButton = `<button class="blk-icon-toggle ${enabled ? 'on' : 'off'}" data-act="toggleEnabled" data-idx="${idx}" title="卡片状态：${enabled ? '已启用（点击停用）' : '已停用（点击启用）'}">
+    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v10"></path><path d="M18.36 6.64a9 9 0 1 1-12.72 0"></path></svg>
+  </button>`;
+  html += `<span class="spacer"></span>${enabledButton}${actionExtra}
+    <button class="blk-btn blk-icon-btn" data-act="dup" data-idx="${idx}" title="复制卡片">⧉</button>
+    <button class="blk-btn blk-icon-btn" data-act="del" data-idx="${idx}" title="删除卡片">✕</button>
+    <button class="blk-btn" data-act="details" data-idx="${idx}" title="展开或收起卡片详情">${expanded ? '收起' : '详情'}</button></div>`;
   return html;
 }
 
@@ -803,6 +928,36 @@ function onBlockField(event) {
   }
 }
 
+async function deleteBlock(idx) {
+  const step = state.steps[idx];
+  if (!step) return;
+  const number = state.blockNumbers.get(step) || idx + 1;
+  const name = step.name || '未命名';
+  if (!await showConfirm(`确定删除卡片 ${number}「${name}」吗？\n删除后可点击右下角“撤销”恢复。`)) return;
+  state.lastDeleted = { step, index: idx, number, name };
+  state.steps.splice(idx, 1);
+  renderBlocks();
+  document.getElementById('deleteToastText').textContent = `已删除卡片 ${number}「${name}」，保存后生效`;
+  document.getElementById('deleteToast').hidden = false;
+}
+
+document.getElementById('undoDelete').addEventListener('click', () => {
+  const deleted = state.lastDeleted;
+  if (!deleted) return;
+  const idx = Math.min(deleted.index, state.steps.length);
+  state.steps.splice(idx, 0, deleted.step);
+  state.lastDeleted = null;
+  document.getElementById('deleteToast').hidden = true;
+  document.getElementById('saveState').textContent = `已恢复卡片 ${deleted.number}「${deleted.name}」，尚未保存`;
+  renderBlocks();
+  document.querySelector(`[data-block="${idx}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+
+document.getElementById('dismissDelete').addEventListener('click', () => {
+  state.lastDeleted = null;
+  document.getElementById('deleteToast').hidden = true;
+});
+
 function onBlockAction(event) {
   const btn = event.target.closest('[data-act]');
   if (!btn) return;
@@ -829,9 +984,20 @@ function onBlockAction(event) {
     renderBlocks();
     return;
   }
+  if (act === 'findimage') {
+    step.params = step.params && typeof step.params === 'object' ? step.params : {};
+    step.params.findImage = getPath(step, 'params.findImage') === false;
+    renderBlocks();
+    return;
+  }
   if (act === 'delayUp' || act === 'delayDown') {
     const current = Math.max(1000, Number(getPath(step, 'timing.delayMs')) || 1000);
     setPath(step, 'timing.delayMs', Math.max(1000, current + (act === 'delayUp' ? 500 : -500)));
+    renderBlocks();
+    return;
+  }
+  if (act === 'toggleEnabled') {
+    step.enabled = step.enabled === false;
     renderBlocks();
     return;
   }
@@ -845,7 +1011,8 @@ function onBlockAction(event) {
     copy.id = 'n' + Date.now().toString(36);
     state.steps.splice(idx + 1, 0, copy);
   } else if (act === 'del') {
-    state.steps.splice(idx, 1);
+    deleteBlock(idx);
+    return;
   }
   renderBlocks();
 }
@@ -915,8 +1082,7 @@ function applyMenuAction(act) {
     state.steps.splice(idx + 1, 0, copy);
     renderBlocks();
   } else if (act === 'del') {
-    state.steps.splice(idx, 1);
-    renderBlocks();
+    deleteBlock(idx);
   }
 }
 
@@ -1068,25 +1234,54 @@ async function saveProject() {
   if (!state.projectId) return;
   const name = document.getElementById('projectName').value.trim();
   if (!name) {
-    alert('请填写项目名称');
+    await showAlert('请填写项目名称');
     return;
   }
   const p = await api('/api/projects/' + encodeURIComponent(state.projectId), {
     method: 'PUT',
     body: JSON.stringify({ name, steps: state.steps })
   });
+  const previousSteps = state.steps;
   state.steps = normalizeSteps(p.steps);
+  // 服务器返回的是同顺序的新对象，把人工编号转移到新对象上，普通保存不擅自重编号。
+  state.steps.forEach((step, idx) => {
+    const previous = previousSteps[idx];
+    if (previous && state.blockNumbers.has(previous)) {
+      state.blockNumbers.set(step, state.blockNumbers.get(previous));
+    }
+  });
   renderBlocks();
   document.getElementById('saveState').textContent = '已保存 ' + new Date().toLocaleTimeString();
 }
 
+async function renumberAndSaveProject() {
+  if (!state.steps.length) {
+    await showAlert('当前还没有积木。');
+    return;
+  }
+  const button = document.getElementById('renumberBlocks');
+  button.disabled = true;
+  try {
+    state.steps.forEach((step, idx) => state.blockNumbers.set(step, idx + 1));
+    state.nextBlockNumber = state.steps.length + 1;
+    renderBlocks();
+    await saveProject();
+    document.getElementById('saveState').textContent = '重编号已保存，客户端后续任务使用新顺序 ' + new Date().toLocaleTimeString();
+  } catch (err) {
+    await showAlert('重编号保存失败：' + err.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 document.getElementById('saveProject').addEventListener('click', saveProject);
-document.getElementById('applyBatchDelay').addEventListener('click', () => {
+document.getElementById('renumberBlocks').addEventListener('click', renumberAndSaveProject);
+document.getElementById('applyBatchDelay').addEventListener('click', async () => {
   const input = document.getElementById('batchDelay');
   const ms = Math.max(1000, Number(input.value) || 1000);
   input.value = ms;
   if (!state.steps.length) {
-    alert('当前还没有积木。');
+    await showAlert('当前还没有积木。');
     return;
   }
   for (const step of state.steps) {
@@ -1149,7 +1344,7 @@ async function confirmSend() {
       body: JSON.stringify({ clientIds: ids, loops })
     });
     document.getElementById('sendModal').hidden = true;
-    alert('已发送到 ' + r.sent + ' 个客户端，等待客户端确认执行。');
+    await showAlert('已发送到 ' + r.sent + ' 个客户端，等待客户端确认执行。');
   } catch (err) {
     hint.textContent = '发送失败：' + err.message;
   }

@@ -1,7 +1,8 @@
 #!/bin/bash
 set -u
 
-mkdir -p "${TRIM_PKGVAR}/assets"
+mkdir -p "${TRIM_PKGVAR}/assets" "${TRIM_PKGVAR}/client"
+chown "${TRIM_USERNAME}:${TRIM_GROUPNAME}" "${TRIM_PKGVAR}/client" 2>/dev/null || true
 chmod +x "${TRIM_APPDEST}/litemind-server" 2>/dev/null || true
 
 # 将安装向导填写的管理员初始密码落盘，供服务首次启动时种子管理员账号。

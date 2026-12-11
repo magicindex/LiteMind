@@ -51,7 +51,7 @@ try {
     }
 
     Write-Host '--- build fpk ---'
-    Invoke-Remote "cd '$remoteRoot' && chmod +x cmd/main cmd/*_callback 2>/dev/null; fnpack build --nosign 2>&1"
+    Invoke-Remote "rm -rf '$remoteRoot/app/client'; cd '$remoteRoot' && chmod +x cmd/main cmd/*_callback 2>/dev/null; fnpack build --nosign 2>&1"
 
     Write-Host '--- locate fpk ---'
     $fpk = Invoke-Remote "ls -1 '$remoteRoot'/*.fpk 2>/dev/null | head -n1"

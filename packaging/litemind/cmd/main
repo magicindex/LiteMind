@@ -17,11 +17,12 @@ start_app() {
   if is_running; then
     return 0
   fi
-  mkdir -p "$DATA_DIR"
+  mkdir -p "$DATA_DIR/client"
   cd "$APP_DIR" || return 1
   TRIM_APPDEST="$APP_DIR" \
   TRIM_PKGVAR="$DATA_DIR" \
   TRIM_PKGETC="${TRIM_PKGETC:-}" \
+  LITEMIND_CLIENT_DIR="$DATA_DIR/client" \
   TRIM_SERVICE_PORT="${TRIM_SERVICE_PORT:-7801}" \
     nohup "${APP_DIR}/litemind-server" >> "$LOG_FILE" 2>&1 &
   echo $! > "$PID_FILE"

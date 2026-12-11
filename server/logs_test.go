@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -126,5 +127,56 @@ func TestLogStoreCleanupExpired(t *testing.T) {
 	}
 	if lines != 1 {
 		t.Fatalf("rewritten file lines=%d, want 1", lines)
+	}
+}
+
+func TestClientPresenceLoggedOnceAcrossRestart(t *testing.T) {
+	env := newExecutionTestEnv(t)
+	logs, err := newLogStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.app.logs = logs
+	client := &Client{
+		ID: "presence-client", Name: "测试终端", LastIP: "127.0.0.1", Version: "1.0",
+		LastSeen: time.Now().Add(-3 * time.Minute),
+	}
+	env.app.store.state.Clients = append(env.app.store.state.Clients, client)
+	presenceLogs := func() []LogEntry {
+		items, _ := env.app.logs.List(logFilter{Category: "client", ClientID: client.ID, Page: 1, PageSize: 20})
+		return items
+	}
+
+	env.app.onClientOnline(client)
+	env.app.onClientOnline(client)
+	if got := len(presenceLogs()); got != 1 {
+		t.Fatalf("重复上线日志 = %d，期望 1", got)
+	}
+	env.app.checkOfflineClients()
+	env.app.checkOfflineClients()
+	if got := len(presenceLogs()); got != 2 {
+		t.Fatalf("重复离线日志 = %d，期望总计 2", got)
+	}
+
+	// 模拟服务重启：从历史日志恢复“已离线”，不能再次写同一段离线。
+	restarted := &App{store: env.app.store, logs: env.app.logs, offlineNotified: make(map[string]bool)}
+	restarted.restoreClientPresence()
+	restarted.checkOfflineClients()
+	if got := len(presenceLogs()); got != 2 {
+		t.Fatalf("重启后重复离线日志 = %d，期望总计 2", got)
+	}
+	restarted.onClientOnline(client)
+	restarted.onClientOnline(client)
+	if got := len(presenceLogs()); got != 3 {
+		t.Fatalf("恢复上线应只新增一次，当前总计 %d", got)
+	}
+
+	// 已在线状态再次重启或注册，不重复记录上线。
+	secondRestart := &App{store: env.app.store, logs: env.app.logs, offlineNotified: make(map[string]bool)}
+	secondRestart.restoreClientPresence()
+	secondRestart.onClientOnline(client)
+	items := presenceLogs()
+	if len(items) != 3 || !strings.HasPrefix(items[0].Message, "客户端上线") || !strings.HasPrefix(items[1].Message, "客户端离线") || !strings.HasPrefix(items[2].Message, "客户端上线") {
+		t.Fatalf("上下线日志顺序不正确: %+v", items)
 	}
 }

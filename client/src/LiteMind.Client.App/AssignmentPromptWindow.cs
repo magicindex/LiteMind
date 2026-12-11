@@ -15,7 +15,7 @@ public sealed class AssignmentPromptWindow : Window
     private readonly DispatcherTimer? _autoAcceptTimer;
     private int _autoAcceptRemaining;
 
-    public event Action? Accepted;
+    public event Action<bool>? Accepted;
     public event Action? Declined;
 
     /// <param name="autoAcceptSeconds">大于 0 时，倒计时结束后自动触发「开始执行」，用于客户端自动接受任务。</param>
@@ -77,7 +77,7 @@ public sealed class AssignmentPromptWindow : Window
                 if (_autoAcceptRemaining <= 0)
                 {
                     _autoAcceptTimer.Stop();
-                    Decide(true);
+                    Decide(true, true);
                     return;
                 }
                 accept.Content = $"开始执行（{_autoAcceptRemaining}s）";
@@ -135,7 +135,7 @@ public sealed class AssignmentPromptWindow : Window
         };
     }
 
-    private void Decide(bool accepted)
+    private void Decide(bool accepted, bool automatic = false)
     {
         if (_decided)
         {
@@ -145,7 +145,7 @@ public sealed class AssignmentPromptWindow : Window
         _decided = true;
         if (accepted)
         {
-            Accepted?.Invoke();
+            Accepted?.Invoke(automatic);
         }
         else
         {

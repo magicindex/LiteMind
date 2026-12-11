@@ -8,12 +8,19 @@ dist/*
 
 # 服务端编译产物（Windows / Linux 二进制）
 /server/server.exe
+/server/litemind-server
 /packaging/litemind/app/litemind-server
 
 # ===== 本地备份与开发产物（不入库）=====
 .cleanup-backup/
 .screenshots/
 .trae/
+.vscode/
+/client/publish-single/
+/litemind-pkg.tar.gz
+
+# 服务端运行时从 Releases 拉取的客户端安装包
+/server/client/
 
 # ===== 运行时数据（不入库）=====
 /server/data/

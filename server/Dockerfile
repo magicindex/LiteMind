@@ -12,7 +12,7 @@ COPY . .
 
 # CGO 关闭 → 纯静态，alpine 也能直接跑
 # -trimpath 去路径，-s -w 去符号表/调试信息
-ARG VERSION=0.1.13
+ARG VERSION=0.1.14
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -ldflags="-s -w -X main.appVersion=${VERSION}" \
     -o /out/litemind-server .
@@ -27,13 +27,15 @@ RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories
 WORKDIR /app
 COPY --from=builder /out/litemind-server /app/litemind-server
 RUN chmod +x /app/litemind-server \
-    && mkdir -p /data \
-    && chown litemind:litemind /app /data
+    && mkdir -p /data/client \
+    && chown -R litemind:litemind /app /data
 
 USER litemind
 
 ENV LITEMIND_DATA=/data \
-    LITEMIND_PORT=7801
+    LITEMIND_PORT=7801 \
+    # 客户端不打入镜像，统一在线拉取到持久化数据卷
+    LITEMIND_CLIENT_DIR=/data/client
 
 EXPOSE 7801
 VOLUME ["/data"]
