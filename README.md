@@ -1,6 +1,6 @@
 # 弱机智能 LiteMind
 
-LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 和 **飞牛 fnOS 服务端** 组成。它把鼠标点击、拖动、键盘输入、文本粘贴和等待等操作保存为可视化积木流程，支持本机回放，也支持由飞牛服务端统一管理并下发到多台客户端执行。
+LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 和 **服务端** 组成。服务端可安装为飞牛 fnOS 应用（fpk），也可以用 Docker Compose 一键部署。它把鼠标点击、拖动、键盘输入、文本粘贴和等待等操作保存为可视化积木流程，支持本机回放，也支持由服务端统一管理并下发到多台客户端执行。
 
 ## 下载
 
@@ -8,6 +8,7 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 
 | --- | --- | --- |
 | Windows 客户端（x64，自包含单文件） | 2026.12.11.35 | [LiteMind.Client-2026.12.11.35-win-x64.exe](dist/LiteMind.Client-2026.12.11.35-win-x64.exe) |
 | 飞牛 fnOS 服务端（x86_64） | 0.1.14 | [cyberzero.litemind-0.1.14.fpk](dist/cyberzero.litemind-0.1.14.fpk) |
+| Docker 服务端镜像（x86_64） | 0.1.14 | `ghcr.io/magicindex/litemind:0.1.14`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
 
 也可以访问仓库的 [Releases](https://github.com/magicindex/LiteMind/releases) 页面下载已发布版本。
 
@@ -73,6 +74,46 @@ FE4288C8B98CDDBFFBBD516F9A0A54284B07B6A267008ECF2BD3ED711EECDB68
 3. 服务端默认端口为 `7801`；Windows 客户端连接地址通常为 `http://飞牛IP:7801`。
 4. 在网页管理端创建、编辑并保存项目，再选择在线客户端下发执行。
 
+### Docker Compose 一键部署
+
+除飞牛 fnOS 外，也可以用 Docker 在群晖、威联通、Linux 服务器或任意支持 Docker 的设备上运行服务端。
+
+1. 下载仓库中的 [docker-compose.yml](docker-compose.yml)，放到任意目录。
+2. 在同目录新建 `.env`，设置管理员密码（不设则默认为 `changeme`，请务必修改）：
+
+```dotenv
+LITEMIND_ADMIN_PASSWORD=你的强密码
+TAG=0.1.14
+```
+
+3. 启动：
+
+```sh
+docker compose up -d
+```
+
+4. 浏览器访问 `http://设备IP:7801`，Windows 客户端连接地址同样为 `http://设备IP:7801`。
+
+Compose 默认配置说明：
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| 端口 | `7801:7801` | 网页管理端与客户端连接端口 |
+| 数据卷 | `litemind-data` → `/data` | 保存项目、用户、执行记录与在线拉取的客户端安装包 |
+| `LITEMIND_ADMIN_USERNAME` | `admin` | 管理员用户名 |
+| `LITEMIND_ADMIN_PASSWORD` | `changeme` | 管理员密码，首次登录后建议在设置页修改 |
+| `restart` | `unless-stopped` | 开机与异常退出后自动拉起 |
+
+常用运维命令：
+
+```sh
+docker compose logs -f      # 查看日志
+docker compose pull && docker compose up -d   # 升级到最新镜像
+docker compose down         # 停止（数据保留在 litemind-data 卷）
+```
+
+> 客户端安装包不打包进镜像，服务端会从 GitHub Releases 在线拉取并存入 `/data/client`，因此首次进入「客户端」页需要可访问 GitHub。
+
 > 执行自动化前请先确认目标窗口和操作内容，避免误操作。执行期间可随时按 `Esc` 停止。
 
 ## 从源码构建
@@ -111,6 +152,7 @@ packaging/litemind/     fnOS FPK 打包配置
 docs/screenshots/      README 界面截图
 dist/                   本次发布的客户端与飞牛安装包
 scripts/                构建与部署辅助脚本
+docker-compose.yml      Docker 一键部署配置
 ```
 
 ## 许可证
