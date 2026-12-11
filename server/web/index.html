@@ -663,10 +663,10 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 
       <h4>代理设置</h4>
       <div class="settings-add">
-        <input id="githubProxy" placeholder="http://192.168.3.1:7890（留空表示直连）" style="flex:1" spellcheck="false" />
+        <input id="githubProxy" placeholder="http://用户名:密码@192.168.3.1:7890" style="flex:1" spellcheck="false" />
         <button id="saveProxy" class="small" type="button">保存</button>
       </div>
-      <p class="hint">仅用于服务端从 GitHub 拉取 Windows 客户端安装包，支持 http / https / socks5 代理；保存后重新点「下载客户端」即走该代理。</p>
+      <p class="hint">仅用于服务端从 GitHub 拉取 Windows 客户端安装包，支持 http / https / socks5 代理。需要认证时把账号写进地址，如 http://user:pass@192.168.3.1:7890；密码含 @ : / # 需转义为 %40 %3A %2F %23。留空表示直连，保存后重新点「下载客户端」生效。</p>
 
       <div class="send-actions">
         <button id="settingsClose" class="ghost small" type="button">关闭</button>
