@@ -227,14 +227,19 @@ public sealed class FlowWindow : Window
         };
         var batchDelayBox = new TextBox
         {
-            Width = 64,
-            Height = 32,
+            // 与下拉框等高，宽度只放两位数字即可，避免挤压右侧按钮。
+            Width = 40,
+            Height = 26,
+            MinHeight = 0,
+            FontSize = 12,
+            Padding = new Thickness(4, 0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
         };
         batchDelayBox.Text = BatchDelayText(0);
         // 统一设置的目标：延时执行（本卡动作前等待）或延时跳转（本卡完成后等待下一卡）。
         var batchMode = MakeCombo(new[] { "延时执行", "延时跳转" }, 0,
-            index => batchDelayBox.Text = BatchDelayText(index), 88);
+            index => batchDelayBox.Text = BatchDelayText(index), 100);
         batchMode.VerticalAlignment = VerticalAlignment.Center;
         var batchUnit = new TextBlock
         {
@@ -787,6 +792,9 @@ public sealed class FlowWindow : Window
             "删除卡片",
             $"确定删除卡片 {index + 1}「{StepTypeLabel(step)}」吗？删除后需点击保存才会生效。",
             "删除");
+        // 打开积木流程时主窗口会进入 mini 置顶模式，普通子窗口容易被积木流程压在下层，
+        // 这里显式置顶，保证确认窗始终显示在积木流程之上。
+        confirm.Topmost = true;
         if (await confirm.ShowDialog<bool>(this))
         {
             DeleteStep(index);
@@ -1323,6 +1331,7 @@ public sealed class FlowWindow : Window
             "另存为新任务",
             "输入新任务名称",
             "会用当前全部卡片创建新任务，原任务保持不变；另存后「保存」写入新任务。");
+        dialog.Topmost = true;
         var name = await dialog.ShowDialog<string?>(this);
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -1445,7 +1454,7 @@ public sealed class FlowWindow : Window
         };
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var delay = BuildDelayRow(step, summary);
-        delay.Margin = new Thickness(0, 0, 8, 0);
+        delay.Margin = new Thickness(0, 0, 6, 0);
         left.Children.Add(delay);
         // 两种延时之间用极细分隔线区分，避免并排后看成一整块。
         left.Children.Add(new Border
@@ -1453,7 +1462,7 @@ public sealed class FlowWindow : Window
             Width = 1,
             Height = 14,
             Background = new SolidColorBrush(Color.Parse("#DCE5DF")),
-            Margin = new Thickness(0, 0, 8, 0),
+            Margin = new Thickness(0, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center
         });
         left.Children.Add(BuildAfterDelayRow(step));
@@ -1483,13 +1492,15 @@ public sealed class FlowWindow : Window
         "延时跳转已修改：本卡执行完成后等待该时间再执行下一张，点击保存后生效。",
         ms => SetAfterMs(step, ms));
 
-    /// <summary>时间输入行：标签 + 秒数输入框 + 秒 + 上下微调按钮，供延时执行 / 延时跳转复用。</summary>
+    /// <summary>时间输入行：标签 + 秒数输入框 + 秒 + 上下微调按钮，供延时执行 / 延时跳转复用。
+    /// 尺寸压到最小，保证两种延时并排后不会与右侧操作按钮重叠。</summary>
     private Control BuildTimeRow(string title, int initialMs, string statusText, Action<int> apply)
     {
         var muted = new SolidColorBrush(Color.Parse("#66756D"));
         var line = new SolidColorBrush(Color.Parse("#E3E9E5"));
         var label = InlineLabel(title);
-        label.Margin = new Thickness(0, 0, 5, 0);
+        label.FontSize = 10.5;
+        label.Margin = new Thickness(0, 0, 3, 0);
 
         TextBox? valueBox = null;
         valueBox = MakeCommitBox(FormatSeconds(initialMs), text =>
@@ -1498,17 +1509,17 @@ public sealed class FlowWindow : Window
             apply(ms);
             valueBox!.Text = FormatSeconds(ms);
             SetStatus(statusText);
-        }, 40);
+        }, 30);
         valueBox.BorderThickness = new Thickness(0);
         valueBox.Background = Brushes.Transparent;
-        valueBox.Padding = new Thickness(2, 0);
+        valueBox.Padding = new Thickness(1, 0);
         valueBox.HorizontalContentAlignment = HorizontalAlignment.Center;
 
         var unit = new TextBlock
         {
             Text = "秒",
-            FontSize = 11,
-            Margin = new Thickness(0, 0, 5, 0),
+            FontSize = 10.5,
+            Margin = new Thickness(0, 0, 2, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = muted
         };
@@ -1518,12 +1529,12 @@ public sealed class FlowWindow : Window
             var button = new Button
             {
                 Content = glyph,
-                Width = 22,
-                Height = 11,
+                Width = 14,
+                Height = 10,
                 MinWidth = 0,
                 MinHeight = 0,
                 Padding = new Thickness(0),
-                FontSize = 9,
+                FontSize = 8,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 HorizontalContentAlignment = HorizontalAlignment.Center,
@@ -1561,7 +1572,7 @@ public sealed class FlowWindow : Window
 
         var box = new Border
         {
-            Height = 24,
+            Height = 22,
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             BorderBrush = line,
