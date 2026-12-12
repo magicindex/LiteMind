@@ -216,6 +216,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
 .block-main { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: stretch; }
 .block-index { display: flex; align-items: center; justify-content: center; min-width: 0; border-right: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border)); color: var(--accent); font-size: 22px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; text-align: center; user-select: none; }
 .block-content { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 9px 10px 9px 12px; }
+.block-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .t-click { --accent: var(--c-click); }
 .t-text { --accent: var(--c-text); }
 .t-hotkey { --accent: var(--c-hotkey); }
@@ -327,7 +328,6 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
   cursor: pointer;
 }
 .blk-icon-btn { width: 24px; padding: 0; }
-.block-main .spacer { flex: 1; }
 .block-detail { margin-left: 46px; border-top: 1px solid var(--border); background: var(--surface-muted); padding: 14px 16px; }
 .block-body { display: flex; flex-direction: column; gap: 12px; }
 .detail-common { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 14px; }
@@ -859,10 +859,10 @@ function blockMain(step, idx, expanded) {
   const enabledButton = `<button class="blk-icon-toggle ${enabled ? 'on' : 'off'}" data-act="toggleEnabled" data-idx="${idx}" title="卡片状态：${enabled ? '已启用（点击停用）' : '已停用（点击启用）'}">
     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v10"></path><path d="M18.36 6.64a9 9 0 1 1-12.72 0"></path></svg>
   </button>`;
-  html += `<span class="spacer"></span>${enabledButton}${actionExtra}
+  html += `<span class="block-actions">${enabledButton}${actionExtra}
     <button class="blk-btn blk-icon-btn" data-act="dup" data-idx="${idx}" title="复制卡片">⧉</button>
     <button class="blk-btn blk-icon-btn" data-act="del" data-idx="${idx}" title="删除卡片">✕</button>
-    <button class="blk-btn" data-act="details" data-idx="${idx}" title="展开或收起卡片详情">${expanded ? '收起' : '详情'}</button></div>`;
+    <button class="blk-btn" data-act="details" data-idx="${idx}" title="展开或收起卡片详情">${expanded ? '收起' : '详情'}</button></span></div>`;
   return html;
 }
 
