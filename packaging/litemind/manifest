@@ -1,6 +1,6 @@
 appname=cyberzero.litemind
-version=0.1.15
-changelog=新增赞助页面：网页控制台页脚与 Windows 客户端均可打开赞助页，展示微信与支付宝收款二维码；明确软件永久免费、无广告，赞助完全自愿，付不付费都不影响继续使用全部功能。
+version=0.1.16
+changelog=新增版本检测：服务端定时对照 GitHub 发布，发现服务端或客户端新版本时在控制台顶部提示并写入系统日志；终端列表标记使用旧客户端的终端。
 display_name=弱机智能 LiteMind
 desc=<b>弱机智能 LiteMind — 软件简介</b><br><br>LiteMind 是一套键鼠录制与自动回放工具，由飞牛 fnOS 服务端和 Windows 客户端组成。它把鼠标点击、拖动、键盘输入、文本粘贴、等待等操作录制为可视化「积木流程」，既能在本机单机回放，也能由飞牛服务端统一管理、下发到多台 Windows 客户端批量执行，适合重复性桌面操作的无人值守自动化。
 source=thirdparty

@@ -27,7 +27,7 @@ import (
 
 var (
 	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.15" 注入
-	appVersion   = "0.1.15"
+	appVersion   = "0.1.16"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"
@@ -737,6 +737,12 @@ type App struct {
 	clientPullMu     sync.Mutex
 	clientPull       clientPullStatus
 	clientReleaseURL string
+
+	// 版本检测：缓存最近一次的检测结果，并记录已提示过的版本，避免重复刷日志。
+	updateMu       sync.Mutex
+	updateCheck    updateCheckStatus
+	notifiedServer string
+	notifiedClient string
 
 	presenceMu      sync.Mutex
 	offlineNotified map[string]bool
@@ -2562,6 +2568,8 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "保存设置失败：" + err.Error()})
 		return
 	}
+	// 代理可能刚被修改：立即用新配置重新检测一次版本。
+	go a.checkUpdates()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "githubProxy": proxy})
 }
 
@@ -2755,6 +2763,7 @@ func main() {
 	})
 	go logs.runRetentionCleaner()
 	go app.runPresenceSweeper()
+	go app.runUpdateChecker()
 	logs.Append("info", "system", "系统", fmt.Sprintf("服务端启动 v%s（数据目录 %s）", appVersion, dataDir), "", "")
 	if b, err := os.ReadFile(app.bindPath); err == nil {
 		if err := json.Unmarshal(b, &app.bindings); err != nil {
@@ -2774,6 +2783,8 @@ func main() {
 	mux.HandleFunc("GET /api/settings", app.authAPI(app.handleGetSettings))
 	mux.HandleFunc("POST /api/settings", app.authAdmin(app.handleUpdateSettings))
 	mux.HandleFunc("POST /api/settings/proxy-test", app.authAPI(app.handleTestGitHubProxy))
+	mux.HandleFunc("GET /api/update-check", app.authAPI(app.handleUpdateCheck))
+	mux.HandleFunc("POST /api/update-check", app.authAdmin(app.handleRefreshUpdateCheck))
 	mux.HandleFunc("GET /icon.png", app.handleIcon)
 	mux.HandleFunc("GET /download/client", app.authAPI(app.handleClientDownload))
 	mux.HandleFunc("GET /api/client-packages", app.authAPI(app.handleListClientPackages))

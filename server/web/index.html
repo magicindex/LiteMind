@@ -140,6 +140,40 @@ button.small { padding: 5px 10px; font-size: 12px; }
 }
 .pill.online { color: var(--brand); border-color: color-mix(in srgb, var(--brand) 35%, var(--border)); background: var(--brand-soft); }
 .pill.offline { color: var(--muted); }
+.pill.warn { color: var(--brand-strong); border-color: color-mix(in srgb, var(--brand) 45%, var(--border)); background: var(--brand-soft); }
+/* 版本检测提示条：服务端 / 客户端 / 终端有新版本时显示在页面顶部 */
+.update-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--brand-soft);
+  border: 1px solid color-mix(in srgb, var(--brand) 35%, var(--border));
+  border-radius: 14px;
+}
+.update-banner[hidden] { display: none; }
+.update-banner .ub-body { flex: 1; display: grid; gap: 6px; }
+.update-banner .ub-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.update-banner .ub-tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.update-banner a { color: var(--brand-strong); font-weight: 600; text-decoration: none; }
+.update-banner a:hover { text-decoration: underline; }
+.update-banner .ub-close {
+  background: transparent;
+  color: var(--muted);
+  padding: 2px 7px;
+  font-size: 16px;
+  line-height: 1.2;
+  border-radius: 8px;
+}
+.update-banner .ub-close:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 11px 10px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
@@ -382,6 +416,11 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 </header>
 
 <main>
+  <div id="updateBanner" class="update-banner" hidden>
+    <div id="updateBannerBody" class="ub-body"></div>
+    <button id="updateBannerClose" class="ub-close" type="button" title="本次不再提示">×</button>
+  </div>
+
   <section class="stats">
     <article class="stat"><span>在线终端</span><strong id="onlineCount">-</strong></article>
     <article class="stat"><span>终端总数</span><strong id="totalCount">-</strong></article>
@@ -430,6 +469,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
       </div>
     </div>
     <p class="hint package-source">发布来源：<a href="https://github.com/magicindex/LiteMind/releases" target="_blank" rel="noopener">github.com/magicindex/LiteMind/releases</a>；按平台和架构自动拉取最新资产，预留 Windows / macOS / Linux 与 x64 / ARM64。</p>
+    <p id="clientUpdateHint" class="hint" hidden></p>
     <div id="clientPullProgress" class="package-progress" hidden>
       <div class="package-progress-head"><span id="clientPullMessage">等待拉取</span><strong id="clientPullPercent"></strong></div>
       <div class="package-progress-track"><div id="clientPullBar" class="package-progress-bar"></div></div>
@@ -796,7 +836,7 @@ function renderClients(clients) {
       <td>${esc(c.hostname || '-')}</td>
       <td>${esc(c.lastIp || '-')}</td>
       <td>${c.screen && c.screen.width ? esc(c.screen.width + ' × ' + c.screen.height) : '-'}</td>
-      <td>${esc(c.version || '-')}</td>
+      <td>${esc(c.version || '-')}${isClientOutdated(c.version) ? ' <span class="pill warn">有新版</span>' : ''}</td>
       <td>${fmtTime(c.lastSeen)}</td>
       <td><span class="pill ${c.online ? 'online' : 'offline'}">${c.online ? '在线' : '离线'}</span></td>`;
     body.appendChild(tr);
@@ -1323,6 +1363,99 @@ document.getElementById('clientPackagesBody').addEventListener('click', async (e
   }
 });
 
+// -------- 版本检测：服务端与客户端有新版本时在页面顶部提示 --------
+let latestClientVersion = '';
+let updateInfo = null;
+const UPDATE_DISMISS_KEY = 'litemind.updateDismissed';
+
+// 比较点分版本号（如 2026.12.12.52 与 2026.12.12.60），返回 latest 是否比 current 新。
+function isVersionNewer(latest, current) {
+  if (!latest) return false;
+  const left = String(latest).split('.').map((n) => parseInt(n, 10) || 0);
+  const right = String(current || '').split('.').map((n) => parseInt(n, 10) || 0);
+  const length = Math.max(left.length, right.length);
+  for (let i = 0; i < length; i++) {
+    const a = left[i] || 0;
+    const b = right[i] || 0;
+    if (a !== b) return a > b;
+  }
+  return false;
+}
+
+function isClientOutdated(version) {
+  return Boolean(latestClientVersion) && Boolean(version) && isVersionNewer(latestClientVersion, version);
+}
+
+function updateSignature(report) {
+  const server = report?.server || {};
+  const client = report?.client || {};
+  return [server.hasUpdate ? server.latest : '', client.hasUpdate ? client.latest : '', report?.outdatedClients || 0].join('|');
+}
+
+function renderUpdateBanner(report) {
+  updateInfo = report;
+  const server = report?.server || {};
+  const client = report?.client || {};
+  latestClientVersion = client.latest || '';
+  const items = [];
+  if (server.hasUpdate) {
+    items.push('<div class="ub-item"><span class="ub-tag">服务端</span><span>发现新版本 <strong>v' + esc(server.latest) + '</strong>（当前 v' + esc(server.current || '-') + '）</span>' +
+      '<a href="' + esc(server.url || 'https://github.com/magicindex/LiteMind/releases') + '" target="_blank" rel="noopener">查看发布页</a></div>');
+  }
+  if (client.hasUpdate) {
+    items.push('<div class="ub-item"><span class="ub-tag">客户端</span><span>GitHub 最新客户端 <strong>v' + esc(client.latest) + '</strong>（服务器安装包 ' + (client.current ? 'v' + esc(client.current) : '未包含') + '）</span>' +
+      '<a href="#" data-goto-packages>前往客户端页面拉取</a></div>');
+  }
+  if (report?.outdatedClients > 0) {
+    items.push('<div class="ub-item"><span class="ub-tag">终端</span><span><strong>' + esc(report.outdatedClients) + '</strong> 台终端仍在用旧客户端' + (latestClientVersion ? '（最新 v' + esc(latestClientVersion) + '）' : '') + '</span>' +
+      '<a href="#" data-goto-clients>查看终端</a></div>');
+  }
+  const banner = document.getElementById('updateBanner');
+  const hint = document.getElementById('clientUpdateHint');
+  if (hint) {
+    if (client.hasUpdate) {
+      hint.innerHTML = 'GitHub 最新客户端 <strong>v' + esc(client.latest) + '</strong>' + (client.current ? '，服务器安装包 v' + esc(client.current) : '，服务器暂未包含安装包') + '；点击「从 GitHub 拉取最新版」更新。';
+      hint.hidden = false;
+    } else if (client.latest) {
+      hint.textContent = '服务器安装包已是 GitHub 最新客户端 v' + client.latest + '。';
+      hint.hidden = false;
+    } else {
+      hint.hidden = true;
+    }
+  }
+  if (!items.length || localStorage.getItem(UPDATE_DISMISS_KEY) === updateSignature(report)) {
+    banner.hidden = true;
+    return;
+  }
+  document.getElementById('updateBannerBody').innerHTML = items.join('');
+  banner.hidden = false;
+}
+
+async function loadUpdateCheck(force) {
+  try {
+    const report = await api('/api/update-check', force ? { method: 'POST' } : {});
+    renderUpdateBanner(report);
+    // 终端列表的「有新版」标记依赖最新客户端版本，拿到结果后立即重绘一次。
+    if (currentClients.length) renderClients(currentClients);
+  } catch (_) { /* 版本检测失败不影响主界面 */ }
+}
+
+document.getElementById('updateBanner').addEventListener('click', (event) => {
+  if (event.target.closest('[data-goto-packages]')) {
+    event.preventDefault();
+    document.querySelector('[data-tab="packages"]').click();
+    return;
+  }
+  if (event.target.closest('[data-goto-clients]')) {
+    event.preventDefault();
+    document.querySelector('[data-tab="clients"]').click();
+  }
+});
+document.getElementById('updateBannerClose').addEventListener('click', () => {
+  if (updateInfo) localStorage.setItem(UPDATE_DISMISS_KEY, updateSignature(updateInfo));
+  document.getElementById('updateBanner').hidden = true;
+});
+
 async function openSettings() {
   document.getElementById('settingsModal').hidden = false;
   renderLoginStatus();
@@ -1779,11 +1912,16 @@ document.querySelectorAll('#projectLogsTabs .logs-tab').forEach(tab => {
 document.getElementById('projectLogsClose').addEventListener('click', () => {
   document.getElementById('projectLogsModal').hidden = true;
 });
-loadMe().then(loadClientPackages);
+loadMe().then(() => {
+  loadClientPackages();
+  loadUpdateCheck();
+});
 refresh();
 loadExecutions();
 setInterval(refresh, 5000);
 setInterval(loadExecutions, 5000);
+// 版本检测结果由服务端缓存，前端每 5 分钟取一次即可。
+setInterval(loadUpdateCheck, 300000);
 
 // ===== 日志中心 =====
 let logsPage = 1;
