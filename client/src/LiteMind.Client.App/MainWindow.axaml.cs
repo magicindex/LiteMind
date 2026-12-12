@@ -456,6 +456,56 @@ public partial class MainWindow : Window
         return LocalProjectStore.Get(id) ?? _serverCache.GetValueOrDefault(id) ?? _projects[index];
     }
 
+    /// <summary>把服务器项目放入本次运行的内存缓存（退出软件后失效）。</summary>
+    private void CacheProject(ProjectDoc project)
+    {
+        if (string.IsNullOrEmpty(project.Id))
+        {
+            return;
+        }
+        _serverCache[project.Id] = project;
+    }
+
+    /// <summary>重新拉取单个服务器项目并刷新会话缓存；失败不影响界面。</summary>
+    private async Task RefreshCacheEntryAsync(string projectId)
+    {
+        var server = _server;
+        if (server == null || string.IsNullOrEmpty(projectId))
+        {
+            return;
+        }
+        try
+        {
+            CacheProject(await server.GetProjectAsync(projectId, CancellationToken.None));
+        }
+        catch
+        {
+            // 拉取失败保持旧缓存。
+        }
+    }
+
+    /// <summary>在线读取单个项目：成功则刷新会话缓存；服务器暂时不可用但本次运行已缓存过该项目时，
+    /// 回退到缓存继续执行，避免网络抖动导致已下拉的项目无法使用。</summary>
+    private async Task<ProjectDoc> FetchOnlineProjectAsync(string projectId)
+    {
+        try
+        {
+            var project = await _server!.GetProjectAsync(projectId, CancellationToken.None);
+            CacheProject(project);
+            return project;
+        }
+        catch (Exception ex)
+        {
+            var cached = _serverCache.GetValueOrDefault(projectId);
+            if (cached == null)
+            {
+                throw;
+            }
+            AppendLog($"从服务器读取项目失败（{ex.Message}），已使用本次会话缓存继续。");
+            return cached;
+        }
+    }
+
     /// <summary>刷新主界面只读的服务器地址显示：http://ip:端口@用户名。</summary>
     private void UpdateServerDisplay()
     {
@@ -672,7 +722,12 @@ public partial class MainWindow : Window
         try
         {
             var serverProjects = (await server.GetProjectsAsync(CancellationToken.None)).ToList();
-            _serverCache.Clear();
+            // 只移除服务器上已不存在的缓存项；单个项目拉取失败时保留旧缓存，避免断网后丢项目。
+            var serverIds = new HashSet<string>(serverProjects.Select(p => p.Id), StringComparer.Ordinal);
+            foreach (var stale in _serverCache.Keys.Where(id => !serverIds.Contains(id)).ToList())
+            {
+                _serverCache.Remove(stale);
+            }
             foreach (var serverProject in serverProjects)
             {
                 try
@@ -759,6 +814,16 @@ public partial class MainWindow : Window
                 {
                     await server.UpdateProjectAsync(conflict.Id, name, local.Steps, CancellationToken.None);
                     MarkUploaded(local, conflict.Id);
+                    CacheProject(new ProjectDoc
+                    {
+                        Id = conflict.Id,
+                        Name = name,
+                        Steps = local.Steps,
+                        CreatedAt = conflict.CreatedAt,
+                        UpdatedAt = DateTimeOffset.Now,
+                        Uploaded = true,
+                        ServerId = conflict.Id
+                    });
                     AppendLog($"本地项目「{local.Name}」已覆盖服务器同名项目。");
                     return;
                 }
@@ -768,6 +833,16 @@ public partial class MainWindow : Window
 
             var created = await server.UploadProjectAsync(name, local.Steps, CancellationToken.None);
             MarkUploaded(local, created.Id);
+            CacheProject(new ProjectDoc
+            {
+                Id = created.Id,
+                Name = name,
+                Steps = local.Steps,
+                CreatedAt = created.CreatedAt,
+                UpdatedAt = created.UpdatedAt,
+                Uploaded = true,
+                ServerId = created.Id
+            });
             serverProjects.Add(created);
             AppendLog($"本地项目「{name}」已上传到服务器。");
         }
@@ -1204,8 +1279,8 @@ public partial class MainWindow : Window
         {
             var project = await _server.UploadProjectAsync(name, _lastRecording, CancellationToken.None);
             ProjectNameBox.Text = name;
-            // 同步一份到本地库，断网后也能看到并执行这个项目。
-            LocalProjectStore.Save(new ProjectDoc
+            // 放进本次会话缓存：断网后仍可执行，重启后随连接重新拉取。
+            CacheProject(new ProjectDoc
             {
                 Id = project.Id,
                 Name = project.Name,
@@ -1214,7 +1289,7 @@ public partial class MainWindow : Window
                 UpdatedAt = project.UpdatedAt,
                 Uploaded = true,
                 ServerId = project.Id
-            }, touchTimestamp: false);
+            });
             AppendLog($"已保存项目「{project.Name}」，ID {project.Id}");
             await RefreshProjectsAsync();
         }
@@ -1286,6 +1361,7 @@ public partial class MainWindow : Window
         try
         {
             await _server.DeleteProjectAsync(project.Id, password, CancellationToken.None);
+            _serverCache.Remove(project.Id);
             AppendLog($"已删除项目「{project.Name}」。");
             await RefreshProjectsAsync();
         }
@@ -1369,7 +1445,7 @@ public partial class MainWindow : Window
         try
         {
             AppendLog($"已接受远程任务「{assignment.ProjectName}」，循环 {assignment.Loops} 次。");
-            var project = await server.GetProjectAsync(assignment.ProjectId, CancellationToken.None);
+            var project = await FetchOnlineProjectAsync(assignment.ProjectId);
             await RunProjectAsync(project, Math.Max(1, assignment.Loops), assignment.Id);
             await AckRemoteResultAsync(server, assignment.Id, "done");
             AppendLog("远程任务执行完成。");
@@ -1581,7 +1657,8 @@ public partial class MainWindow : Window
             }
             else
             {
-                project = await _server.GetProjectAsync(_projects[index].Id, CancellationToken.None);
+                // 在线读取并刷新缓存；网络抖动时回退到本次会话缓存。
+                project = await FetchOnlineProjectAsync(_projects[index].Id);
             }
             await RunProjectAsync(project, 1);
         }
@@ -1670,8 +1747,19 @@ public partial class MainWindow : Window
                 return;
             }
             // 列表里的项目可能只有概要信息，先取完整卡片再复制。
-            var full = await _server.GetProjectAsync(project.Id, CancellationToken.None);
-            await _server.UploadProjectAsync(name, full.Steps.Select(FlowWindow.CloneStep).ToList(), CancellationToken.None);
+            var full = await _server!.GetProjectAsync(project.Id, CancellationToken.None);
+            var steps = full.Steps.Select(FlowWindow.CloneStep).ToList();
+            var created = await _server.UploadProjectAsync(name, steps, CancellationToken.None);
+            CacheProject(new ProjectDoc
+            {
+                Id = created.Id,
+                Name = name,
+                Steps = steps,
+                CreatedAt = created.CreatedAt,
+                UpdatedAt = created.UpdatedAt,
+                Uploaded = true,
+                ServerId = created.Id
+            });
             AppendLog($"项目「{project.Name}」已复制为「{name}」。");
             await RefreshProjectsAsync();
         }
@@ -1721,6 +1809,8 @@ public partial class MainWindow : Window
         {
             var full = await _server.GetProjectAsync(project.Id, CancellationToken.None);
             await _server.UpdateProjectAsync(project.Id, name, full.Steps, CancellationToken.None);
+            full.Name = name;
+            CacheProject(full);
             AppendLog($"项目已重命名为「{name}」。");
             await RefreshProjectsAsync();
         }
@@ -1750,6 +1840,9 @@ public partial class MainWindow : Window
             }
             var full = await _server.GetProjectAsync(project.Id, CancellationToken.None);
             await _server.UpdateProjectAsync(project.Id, project.Name, full.Steps, CancellationToken.None);
+            // 同步刷新会话缓存，避免断网后执行到旧名称/旧卡片。
+            full.Name = project.Name;
+            CacheProject(full);
             AppendLog($"「{project.Name}」已保存到服务器。");
             await RefreshProjectsAsync();
         }
@@ -1799,7 +1892,8 @@ public partial class MainWindow : Window
             }
             else
             {
-                project = await _server!.GetProjectAsync(_projects[index].Id, CancellationToken.None);
+                // 在线读取并刷新缓存；网络抖动时回退到本次会话缓存。
+                project = await FetchOnlineProjectAsync(_projects[index].Id);
             }
             // 积木流程页的执行（执行当前卡片 / 步进）归为调试执行日志，便于与手动、自动执行区分排查。
             var window = new FlowWindow(project, localRow ? null : _server, p => RunProjectAsync(p, 1, source: "debug"), AppendLog, _hooks, saveLocal, reloadLocal);
@@ -1811,6 +1905,11 @@ public partial class MainWindow : Window
                 {
                     _miniByFlow = false;
                     ExitMiniMode();
+                }
+                // 在线编辑过：重新拉一次刷新会话缓存，断网后执行的是最新内容。
+                if (!localRow)
+                {
+                    _ = RefreshCacheEntryAsync(project.Id);
                 }
             };
             try
