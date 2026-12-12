@@ -38,6 +38,8 @@ public sealed class FlowWindow : Window
     /// <summary>拖拽积木刚结束的时间点，用于忽略紧随其后的按钮点击，避免重复插入。</summary>
     private long _suppressToolboxClickUntil;
     private const string StepDragFormat = "litemind/step-type";
+    /// <summary>卡片拖动排序的数据格式，值为卡片当前下标。</summary>
+    private const string StepMoveFormat = "litemind/step-move";
 
     public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, WindowsInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<Task<ProjectDoc>>? reloadLocal = null)
     {
@@ -66,7 +68,7 @@ public sealed class FlowWindow : Window
         };
         var hint = new TextBlock
         {
-            Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标。卡片右下角依次是启用、找图、复制、删除、详情，与浏览器端编辑器一致。拖动节点拾取时「按下=起点、移动后松开=终点」自动记录位移；快捷键可点「拾取」直接按组合键录入。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。积木箱的积木可点击插入，也可直接拖到列表中的目标位置。",
+            Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标。卡片右下角依次是启用、找图、复制、删除、详情，与浏览器端编辑器一致。按住卡片左侧 ⠿ 可拖动调整顺序。拖动节点拾取时「按下=起点、移动后松开=终点」自动记录位移；快捷键可点「拾取」直接按组合键录入。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。积木箱的积木可点击插入，也可直接拖到列表中的目标位置。",
             FontSize = 12,
             Margin = new Thickness(0, 4, 0, 10),
             TextWrapping = TextWrapping.Wrap,
@@ -406,6 +408,7 @@ public sealed class FlowWindow : Window
         };
 
         var mainRow = new WrapPanel { Orientation = Orientation.Horizontal };
+        mainRow.Children.Add(BuildDragGrip(index));
         mainRow.Children.Add(pill);
         mainRow.Children.Add(Cell(nameBox));
         foreach (var field in BuildFields(step, summary, pillText))
@@ -500,6 +503,53 @@ public sealed class FlowWindow : Window
             SetStatus($"已选中 #{index + 1} {StepTypeLabel(step)}，可拾取坐标或用当前鼠标位置校准。");
         };
         return card;
+    }
+
+    /// <summary>卡片左侧的拖动把手：按住向右/下拖动超过阈值后开始拖拽，放到目标位置即可调整顺序。</summary>
+    private Control BuildDragGrip(int index)
+    {
+        var grip = new TextBlock
+        {
+            Text = "⠿",
+            FontSize = 13,
+            Foreground = new SolidColorBrush(Color.Parse("#9AA6A0")),
+            Cursor = new Cursor(StandardCursorType.SizeAll),
+            Margin = new Thickness(0, 0, 6, 2),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(grip, "按住拖动到列表中的目标位置，即可调整这张卡片的顺序");
+        Point? start = null;
+        grip.PointerPressed += (_, e) =>
+        {
+            // 阻止冒泡到卡片：卡片按下会重建列表，正在拖动的把手会被移除导致拖拽失效。
+            e.Handled = true;
+            start = e.GetPosition(grip);
+            e.Pointer.Capture(grip);
+        };
+        grip.PointerMoved += async (_, e) =>
+        {
+            if (start is not Point origin)
+            {
+                return;
+            }
+            if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed)
+            {
+                start = null;
+                return;
+            }
+            var now = e.GetPosition(grip);
+            if (Math.Abs(now.X - origin.X) + Math.Abs(now.Y - origin.Y) < 6)
+            {
+                return;
+            }
+            start = null;
+            e.Pointer.Capture(null);
+            var data = new DataObject();
+            data.Set(StepMoveFormat, index.ToString(CultureInfo.InvariantCulture));
+            await DragDrop.DoDragDrop(e, data, DragDropEffects.Move);
+        };
+        grip.PointerReleased += (_, _) => start = null;
+        return grip;
     }
 
     /// <summary>找图定位开关（放大镜图标）：亮色=按录制模板微调落点，灰色=严格按录制坐标执行。</summary>
@@ -1589,17 +1639,28 @@ public sealed class FlowWindow : Window
 
     private void OnBlocksDragOver(object? sender, DragEventArgs e)
     {
-        e.DragEffects = e.Data.Contains(StepDragFormat) ? DragDropEffects.Copy : DragDropEffects.None;
+        var accepted = e.Data.Contains(StepDragFormat) || e.Data.Contains(StepMoveFormat);
+        e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void OnBlocksDrop(object? sender, DragEventArgs e)
     {
+        var dropIndex = DropIndex(e.GetPosition(_blocks));
+        if (e.Data.Contains(StepMoveFormat) && e.Data.Get(StepMoveFormat) is string raw
+            && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var from))
+        {
+            // 卡片内部移动：从原位置移除后，落点下标需要相应前移一位。
+            var to = dropIndex > from ? dropIndex - 1 : dropIndex;
+            MoveStep(from, to);
+            e.Handled = true;
+            return;
+        }
         if (!e.Data.Contains(StepDragFormat) || e.Data.Get(StepDragFormat) is not string type || type.Length == 0)
         {
             return;
         }
-        InsertStepAt(type, DropIndex(e.GetPosition(_blocks)));
+        InsertStepAt(type, dropIndex);
         e.Handled = true;
     }
 

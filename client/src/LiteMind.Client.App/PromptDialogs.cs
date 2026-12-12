@@ -140,6 +140,41 @@ public sealed class ConfirmWindow : Window
         panel.Children.Add(body);
         panel.Children.Add(buttons);
         Content = new Border { Padding = new Thickness(22), Child = panel };
+
+        // SizeToContent 下 CenterOwner 会按布局前的尺寸定位，弹窗常被摆到屏幕底部，看起来像「没有反应」。
+        // 这里在窗口真正显示后按实测尺寸重新居中到所属窗口。
+        var opened = false;
+        var centered = false;
+        void CenterOnOwner()
+        {
+            if (centered || Owner is not { } owner)
+            {
+                return;
+            }
+            var size = Bounds.Size;
+            if (size.Width <= 1 || size.Height <= 1)
+            {
+                return;
+            }
+            var scale = owner.RenderScaling;
+            var origin = owner.PointToScreen(new Point(0, 0));
+            var x = origin.X + (int)((owner.Bounds.Width - size.Width) * scale / 2);
+            var y = origin.Y + (int)((owner.Bounds.Height - size.Height) * scale / 2);
+            Position = new PixelPoint(Math.Max(0, x), Math.Max(0, y));
+            centered = true;
+        }
+        Opened += (_, _) =>
+        {
+            opened = true;
+            CenterOnOwner();
+        };
+        SizeChanged += (_, _) =>
+        {
+            if (opened)
+            {
+                CenterOnOwner();
+            }
+        };
     }
 }
 
