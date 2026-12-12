@@ -72,7 +72,7 @@ public sealed class FlowWindow : Window
         _titleText = title;
         var hint = new TextBlock
         {
-            Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标。卡片右下角依次是启用、找图、复制、删除、详情，与浏览器端编辑器一致。按住卡片左侧 ⠿ 可拖动调整顺序。拖动节点拾取时「按下=起点、移动后松开=终点」自动记录位移；快捷键可点「拾取」直接按组合键录入。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。积木箱的积木可点击插入，也可直接拖到列表中的目标位置。",
+            Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标。卡片右下角依次是启用、找图、复制、删除、详情，与浏览器端编辑器一致。按住卡片头部（左侧信息栏 / 类型标签 / ⠿）可拖动调整顺序。拖动节点拾取时「按下=起点、移动后松开=终点」自动记录位移；快捷键可点「拾取」直接按组合键录入。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。积木箱的积木可点击插入，也可直接拖到列表中的目标位置。",
             FontSize = 12,
             Margin = new Thickness(0, 4, 0, 10),
             TextWrapping = TextWrapping.Wrap,
@@ -445,6 +445,11 @@ public sealed class FlowWindow : Window
             mainRow.Children.Add(field);
         }
 
+        // 类型标签也属于卡片头部，按住即可拖动排序。
+        pill.Cursor = new Cursor(StandardCursorType.SizeAll);
+        ToolTip.SetTip(pill, "按住卡片头部可拖动调整顺序");
+        WireDragHandle(pill, index);
+
         var content = new StackPanel { Margin = new Thickness(8, 0, 0, 0) };
         content.Children.Add(mainRow);
         content.Children.Add(summary);
@@ -491,6 +496,12 @@ public sealed class FlowWindow : Window
             HorizontalAlignment = HorizontalAlignment.Right
         });
 
+        // 卡片头部（编号 / 时长 / 累计信息栏）整块作为拖动把手，空白处也能按下拖动。
+        meta.Background = Brushes.Transparent;
+        meta.Cursor = new Cursor(StandardCursorType.SizeAll);
+        ToolTip.SetTip(meta, "按住卡片头部（信息栏 / 类型标签 / ⠿）拖动，可调整卡片顺序");
+        WireDragHandle(meta, index);
+
         var metaSeparator = new Border
         {
             Width = 1,
@@ -534,7 +545,7 @@ public sealed class FlowWindow : Window
         return card;
     }
 
-    /// <summary>卡片左侧的拖动把手：按住向右/下拖动超过阈值后开始拖拽，放到目标位置即可调整顺序。</summary>
+    /// <summary>卡片左侧的拖动把手图标：整个卡片头部（信息栏、类型标签、此把手）都可拖动排序。</summary>
     private Control BuildDragGrip(int index)
     {
         var grip = new TextBlock
@@ -546,27 +557,34 @@ public sealed class FlowWindow : Window
             Margin = new Thickness(0, 0, 6, 2),
             VerticalAlignment = VerticalAlignment.Center
         };
-        ToolTip.SetTip(grip, "按住拖动到列表中的目标位置，即可调整这张卡片的顺序");
+        ToolTip.SetTip(grip, "按住卡片头部（左侧信息栏 / 类型标签 / 此把手）拖动，即可调整卡片顺序");
+        WireDragHandle(grip, index);
+        return grip;
+    }
+
+    /// <summary>把控件设为拖动把手：按下后移动超过阈值即开始拖拽排序，落点决定新的顺序。</summary>
+    private void WireDragHandle(Control handle, int index)
+    {
         Point? start = null;
-        grip.PointerPressed += (_, e) =>
+        handle.PointerPressed += (_, e) =>
         {
             // 阻止冒泡到卡片：卡片按下会重建列表，正在拖动的把手会被移除导致拖拽失效。
             e.Handled = true;
-            start = e.GetPosition(grip);
-            e.Pointer.Capture(grip);
+            start = e.GetPosition(handle);
+            e.Pointer.Capture(handle);
         };
-        grip.PointerMoved += async (_, e) =>
+        handle.PointerMoved += async (_, e) =>
         {
             if (start is not Point origin)
             {
                 return;
             }
-            if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed)
+            if (!e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed)
             {
                 start = null;
                 return;
             }
-            var now = e.GetPosition(grip);
+            var now = e.GetPosition(handle);
             if (Math.Abs(now.X - origin.X) + Math.Abs(now.Y - origin.Y) < 6)
             {
                 return;
@@ -577,8 +595,7 @@ public sealed class FlowWindow : Window
             data.Set(StepMoveFormat, index.ToString(CultureInfo.InvariantCulture));
             await DragDrop.DoDragDrop(e, data, DragDropEffects.Move);
         };
-        grip.PointerReleased += (_, _) => start = null;
-        return grip;
+        handle.PointerReleased += (_, _) => start = null;
     }
 
     /// <summary>找图定位开关（放大镜图标）：亮色=按录制模板微调落点，灰色=严格按录制坐标执行。</summary>
