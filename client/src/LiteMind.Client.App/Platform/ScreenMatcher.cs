@@ -1,7 +1,7 @@
 using System;
 using LiteMind.Client.Core;
 
-namespace LiteMind.Client.App.Platform.Windows;
+namespace LiteMind.Client.App.Platform;
 
 /// <summary>
 /// 在录制坐标附近搜索按钮参考图，返回匹配中心。
@@ -15,10 +15,13 @@ namespace LiteMind.Client.App.Platform.Windows;
 /// 用梯度能量而不是方差，是因为"纯色"与"有内容"的差异在边缘上最明显：
 /// X 关闭按钮有强对角边缘，蓝色标题栏任何位置都几乎没有边缘，二者不会混淆。
 /// </summary>
-public sealed class WindowsScreenMatcher : IScreenMatcher
+public sealed class ScreenMatcher : IScreenMatcher
 {
     /// <summary>MAE 接受阈值（灰度级差/像素）。</summary>
     private const double AcceptMAE = 45.0;
+
+    /// <summary>平台截屏：把 (x,y,width,height) 区域抓成灰度写入 buffer（长度 ≥ w*h），失败返回 false。</summary>
+    private readonly Func<int, int, int, int, byte[], bool> _captureGray;
 
     /// <summary>找图用的灰度区与积分图缓冲区，按高水位复用，避免每次找图分配数 MB 临时数组。</summary>
     private byte[] _grayBuffer = System.Array.Empty<byte>();
@@ -29,6 +32,11 @@ public sealed class WindowsScreenMatcher : IScreenMatcher
     /// 纯色区域≈0；结构相近的按钮≈0.8~1.2。取 0.45 兼顾容错与剔除假阳性。
     /// </summary>
     private const float MinEdgeRatio = 0.45f;
+
+    public ScreenMatcher(Func<int, int, int, int, byte[], bool> captureGray)
+    {
+        _captureGray = captureGray;
+    }
 
     public MatchResult? Match(byte[] template, int templateWidth, int templateHeight, int centerX, int centerY, int radius)
     {
@@ -57,7 +65,7 @@ public sealed class WindowsScreenMatcher : IScreenMatcher
         {
             _grayBuffer = new byte[need];
         }
-        if (!ScreenCapture.CaptureGray(areaLeft, areaTop, areaWidth, areaHeight, _grayBuffer))
+        if (!_captureGray(areaLeft, areaTop, areaWidth, areaHeight, _grayBuffer))
         {
             return null;
         }

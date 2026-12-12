@@ -4,7 +4,7 @@ using LiteMind.Client.Core;
 
 namespace LiteMind.Client.App.Platform.Windows;
 
-public sealed class WindowsWindowLocator : IWindowLocator
+public sealed class WindowsWindowLocator : IWindowProbe
 {
     public WindowInfo? Find(WindowQuery query)
     {
@@ -43,6 +43,8 @@ public sealed class WindowsWindowLocator : IWindowLocator
 
         return best;
     }
+
+    public WindowInfo? GetAtPoint(int x, int y) => GetWindowAtPoint(x, y);
 
     public static WindowInfo? GetWindowAtPoint(int x, int y)
     {

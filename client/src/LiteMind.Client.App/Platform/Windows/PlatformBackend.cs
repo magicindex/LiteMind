@@ -1,0 +1,84 @@
+using System;
+using LiteMind.Client.App.Platform.Windows;
+using LiteMind.Client.Core;
+
+namespace LiteMind.Client.App.Platform;
+
+/// <summary>Windows 平台服务装配：把 Win32 实现接到共享抽象上。</summary>
+internal static class PlatformBackend
+{
+    private static readonly Lazy<IInputBackend> _input = new(() => new WindowsInputBackend());
+
+    public static IInputBackend Input => _input.Value;
+
+    public static IInputService CreateInputService() => new WindowsInputService();
+
+    public static IWindowProbe CreateWindowLocator() => new WindowsWindowLocator();
+
+    public static IScreenMatcher CreateScreenMatcher() => new ScreenMatcher(ScreenCapture.CaptureGray);
+
+    public static IOverlay CreateOverlay() => new AvaloniaCountdownOverlay();
+
+    public static (int X, int Y) GetCursorPosition()
+        => Win32.GetCursorPos(out var point) ? (point.X, point.Y) : (0, 0);
+
+    public static VirtualScreen GetVirtualScreen() => new(
+        Win32.GetSystemMetrics(Win32.SM_XVIRTUALSCREEN),
+        Win32.GetSystemMetrics(Win32.SM_YVIRTUALSCREEN),
+        Win32.GetSystemMetrics(Win32.SM_CXVIRTUALSCREEN),
+        Win32.GetSystemMetrics(Win32.SM_CYVIRTUALSCREEN));
+
+    public static IDisposable? TryAcquireSingleInstance() => SingleInstance.TryAcquire();
+
+    public static void ActivateExistingWindow() => SingleInstance.ActivateExistingWindow();
+
+    public static void ApplyOverlayWindow(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+        var style = Win32.GetWindowLongPtr(handle, Win32.GWL_EXSTYLE).ToInt64();
+        style |= Win32.WS_EX_TRANSPARENT
+                 | Win32.WS_EX_LAYERED
+                 | Win32.WS_EX_TOOLWINDOW
+                 | Win32.WS_EX_NOACTIVATE;
+        Win32.SetWindowLongPtr(handle, Win32.GWL_EXSTYLE, new IntPtr(style));
+        Win32.SetWindowPos(
+            handle,
+            Win32.HWND_TOPMOST,
+            0, 0, 0, 0,
+            Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+    }
+
+    public static void ApplyPickerWindow(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+        var style = Win32.GetWindowLongPtr(handle, Win32.GWL_EXSTYLE).ToInt64();
+        style |= Win32.WS_EX_TOOLWINDOW;
+        Win32.SetWindowLongPtr(handle, Win32.GWL_EXSTYLE, new IntPtr(style));
+        Win32.SetWindowPos(handle, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+    }
+
+    /// <summary>ShowCursor 是计数器语义：一直调到目标状态为止。</summary>
+    public static void SetNativeCursorVisible(bool visible)
+    {
+        if (visible)
+        {
+            while (Win32.ShowCursor(true) < 0)
+            {
+            }
+        }
+        else
+        {
+            while (Win32.ShowCursor(false) >= 0)
+            {
+            }
+        }
+    }
+
+    public static bool HasInputPermission => true;
+}

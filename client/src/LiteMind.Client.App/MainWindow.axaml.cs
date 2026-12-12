@@ -14,18 +14,18 @@ using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using LiteMind.Client.App.Platform.Windows;
+using LiteMind.Client.App.Platform;
 using LiteMind.Client.Core;
 
 namespace LiteMind.Client.App;
 
 public partial class MainWindow : Window
 {
-    private readonly WindowsInputService _hooks = new();
-    private readonly WindowsInputBackend _input = new();
-    private readonly WindowsWindowLocator _windows = new();
-    private readonly AvaloniaCountdownOverlay _overlay;
-    private readonly WindowsScreenMatcher _matcher = new();
+    private readonly IInputService _hooks = PlatformFactory.InputService;
+    private readonly IInputBackend _input = PlatformFactory.Input;
+    private readonly IWindowProbe _windows = PlatformFactory.WindowLocator;
+    private readonly IOverlay _overlay;
+    private readonly IScreenMatcher _matcher = PlatformFactory.CreateScreenMatcher();
     private readonly ClientSettings _settings;
 
     private ServerClient? _server;
@@ -80,7 +80,7 @@ public partial class MainWindow : Window
         TransparencyLevelHint = new[] { WindowTransparencyLevel.Transparent };
         ProjectsList.AddHandler(PointerPressedEvent, OnProjectsPointerPressed, RoutingStrategies.Tunnel);
 
-        _overlay = new AvaloniaCountdownOverlay();
+        _overlay = PlatformFactory.CreateOverlay();
         _overlay.CountdownStarted += () => Dispatcher.UIThread.Post(() =>
         {
             if (_runCts != null) MiniRing.IsVisible = true;
@@ -130,6 +130,10 @@ public partial class MainWindow : Window
     private async void OnOpened(object? sender, EventArgs e)
     {
         VersionText.Text = $"{AppInfo.Product} · {AppInfo.VersionDisplay} · 开发者 {AppInfo.Author} · 分发协议 {AppInfo.License}";
+        if (!PlatformFactory.HasInputPermission)
+        {
+            AppendLog("未获得「辅助功能」权限：请到 系统设置 → 隐私与安全性 → 辅助功能 勾选 LiteMind 并重启客户端，否则无法录制全局键鼠、F9/F10/Esc 热键不可用。");
+        }
         // 先完成首帧渲染，再把托盘和键鼠钩子放到后台优先级初始化，缩短窗口可见耗时。
         Dispatcher.UIThread.Post(() =>
         {

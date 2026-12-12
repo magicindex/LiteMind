@@ -6,9 +6,9 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using LiteMind.Client.Core;
 
-namespace LiteMind.Client.App.Platform.Windows;
+namespace LiteMind.Client.App.Platform;
 
-public sealed class AvaloniaCountdownOverlay : ICountdownOverlay
+public sealed class AvaloniaCountdownOverlay : IOverlay
 {
     /// <summary>某一节点的倒计时开始（在 UI 线程触发）。</summary>
     public event Action? CountdownStarted;
@@ -178,23 +178,7 @@ public sealed class AvaloniaCountdownOverlay : ICountdownOverlay
             Position = new PixelPoint(_targetX - pixelSize / 2, _targetY - pixelSize / 2);
 
             var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-            if (handle != IntPtr.Zero)
-            {
-                var style = Win32.GetWindowLongPtr(handle, Win32.GWL_EXSTYLE).ToInt64();
-                style |= Win32.WS_EX_TRANSPARENT
-                         | Win32.WS_EX_LAYERED
-                         | Win32.WS_EX_TOOLWINDOW
-                         | Win32.WS_EX_NOACTIVATE;
-                Win32.SetWindowLongPtr(handle, Win32.GWL_EXSTYLE, new IntPtr(style));
-                Win32.SetWindowPos(
-                    handle,
-                    Win32.HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
-            }
+            PlatformFactory.ApplyOverlayWindow(handle);
 
             _timer.Start();
         }
@@ -336,20 +320,7 @@ public sealed class AvaloniaCountdownOverlay : ICountdownOverlay
             Position = new PixelPoint(_x - pixelSize / 2, _y - pixelSize / 2);
 
             var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-            if (handle != IntPtr.Zero)
-            {
-                var style = Win32.GetWindowLongPtr(handle, Win32.GWL_EXSTYLE).ToInt64();
-                style |= Win32.WS_EX_TRANSPARENT
-                         | Win32.WS_EX_LAYERED
-                         | Win32.WS_EX_TOOLWINDOW
-                         | Win32.WS_EX_NOACTIVATE;
-                Win32.SetWindowLongPtr(handle, Win32.GWL_EXSTYLE, new IntPtr(style));
-                Win32.SetWindowPos(
-                    handle,
-                    Win32.HWND_TOPMOST,
-                    0, 0, 0, 0,
-                    Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
-            }
+            PlatformFactory.ApplyOverlayWindow(handle);
 
             _timer.Start();
         }
@@ -462,31 +433,13 @@ public sealed class AvaloniaCountdownOverlay : ICountdownOverlay
             }
         }
 
-        private static (int X, int Y) GetCursorPos()
-            => Win32.GetCursorPos(out var p) ? (p.X, p.Y) : (0, 0);
+        private static (int X, int Y) GetCursorPos() => PlatformFactory.GetCursorPosition();
 
         private void CenterOn(int x, int y)
             => Position = new PixelPoint(x - _pixelSize / 2, y - _pixelSize / 2);
 
         private void ApplyClickThrough()
-        {
-            var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-            if (handle == IntPtr.Zero)
-            {
-                return;
-            }
-            var style = Win32.GetWindowLongPtr(handle, Win32.GWL_EXSTYLE).ToInt64();
-            style |= Win32.WS_EX_TRANSPARENT
-                     | Win32.WS_EX_LAYERED
-                     | Win32.WS_EX_TOOLWINDOW
-                     | Win32.WS_EX_NOACTIVATE;
-            Win32.SetWindowLongPtr(handle, Win32.GWL_EXSTYLE, new IntPtr(style));
-            Win32.SetWindowPos(
-                handle,
-                Win32.HWND_TOPMOST,
-                0, 0, 0, 0,
-                Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
-        }
+            => PlatformFactory.ApplyOverlayWindow(TryGetPlatformHandle()?.Handle ?? IntPtr.Zero);
     }
 
     /// <summary>收缩圆：半径随进度从外圈缩到 0，同时淡出——鼠标点击效果。</summary>
@@ -540,9 +493,7 @@ public sealed class AvaloniaCountdownOverlay : ICountdownOverlay
             return;
         }
         s_cursorHidden = true;
-        while (Win32.ShowCursor(false) >= 0)
-        {
-        }
+        PlatformFactory.SetNativeCursorVisible(false);
     }
 
     /// <summary>恢复真实系统光标到默认显示状态。幂等。</summary>
@@ -553,9 +504,7 @@ public sealed class AvaloniaCountdownOverlay : ICountdownOverlay
             return;
         }
         s_cursorHidden = false;
-        while (Win32.ShowCursor(true) < 0)
-        {
-        }
+        PlatformFactory.SetNativeCursorVisible(true);
     }
 
     /// <summary>
@@ -612,7 +561,8 @@ public sealed class AvaloniaCountdownOverlay : ICountdownOverlay
 
         private void OnTick(object? sender, EventArgs e)
         {
-            if (!Win32.GetCursorPos(out var p))
+            var p = PlatformFactory.GetCursorPosition();
+            if (p.X == int.MinValue)
             {
                 return;
             }
@@ -648,24 +598,7 @@ public sealed class AvaloniaCountdownOverlay : ICountdownOverlay
         }
 
         private void ApplyClickThrough()
-        {
-            var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-            if (handle == IntPtr.Zero)
-            {
-                return;
-            }
-            var style = Win32.GetWindowLongPtr(handle, Win32.GWL_EXSTYLE).ToInt64();
-            style |= Win32.WS_EX_TRANSPARENT
-                     | Win32.WS_EX_LAYERED
-                     | Win32.WS_EX_TOOLWINDOW
-                     | Win32.WS_EX_NOACTIVATE;
-            Win32.SetWindowLongPtr(handle, Win32.GWL_EXSTYLE, new IntPtr(style));
-            Win32.SetWindowPos(
-                handle,
-                Win32.HWND_TOPMOST,
-                0, 0, 0, 0,
-                Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
-        }
+            => PlatformFactory.ApplyOverlayWindow(TryGetPlatformHandle()?.Handle ?? IntPtr.Zero);
     }
 
     /// <summary>旋转箭头：尖端位于控件中心，默认指向 +x（右），按 Angle（度）绕中心旋转。</summary>
@@ -761,7 +694,7 @@ public sealed class AvaloniaCountdownOverlay : ICountdownOverlay
 
             if (_position == KeyHintPosition.NearCursor)
             {
-                Win32.GetCursorPos(out var pt);
+                var pt = PlatformFactory.GetCursorPosition();
                 Position = ComputeNearCursorPosition(pt.X, pt.Y, pw, ph,
                     work.X, work.Y, work.X + work.Width, work.Y + work.Height);
             }
@@ -783,14 +716,7 @@ public sealed class AvaloniaCountdownOverlay : ICountdownOverlay
             }
 
             var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-            if (handle != IntPtr.Zero)
-            {
-                var ex = Win32.GetWindowLongPtr(handle, Win32.GWL_EXSTYLE).ToInt64();
-                ex |= Win32.WS_EX_TRANSPARENT | Win32.WS_EX_LAYERED | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE;
-                Win32.SetWindowLongPtr(handle, Win32.GWL_EXSTYLE, new IntPtr(ex));
-                Win32.SetWindowPos(handle, Win32.HWND_TOPMOST, 0, 0, 0, 0,
-                    Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
-            }
+            PlatformFactory.ApplyOverlayWindow(handle);
             _timer.Start();
         }
 
@@ -801,7 +727,7 @@ public sealed class AvaloniaCountdownOverlay : ICountdownOverlay
             // 跟随光标：每帧在光标周围选一个不遮挡光标、且尽量不越界的位置。
             if (_position == KeyHintPosition.NearCursor)
             {
-                Win32.GetCursorPos(out var pt);
+                var pt = PlatformFactory.GetCursorPosition();
                 if (pt.X != _lastCursor.X || pt.Y != _lastCursor.Y)
                 {
                     _lastCursor = new PixelPoint(pt.X, pt.Y);

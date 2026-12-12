@@ -4,7 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
-using LiteMind.Client.App.Platform.Windows;
+using LiteMind.Client.App.Platform;
 
 namespace LiteMind.Client.App;
 
@@ -35,10 +35,11 @@ public sealed class VirtualCursorWindow : Window
     public VirtualCursorWindow(int pixelX, int pixelY, bool dragMode = false)
     {
         _dragMode = dragMode;
-        _originX = Win32.GetSystemMetrics(Win32.SM_XVIRTUALSCREEN);
-        _originY = Win32.GetSystemMetrics(Win32.SM_YVIRTUALSCREEN);
-        var width = Win32.GetSystemMetrics(Win32.SM_CXVIRTUALSCREEN);
-        var height = Win32.GetSystemMetrics(Win32.SM_CYVIRTUALSCREEN);
+        var virtualScreen = PlatformFactory.GetVirtualScreen();
+        _originX = virtualScreen.X;
+        _originY = virtualScreen.Y;
+        var width = virtualScreen.Width;
+        var height = virtualScreen.Height;
         _scale = Math.Max(1, Screens.Primary?.Scaling ?? 1);
         if (width <= 0)
         {
@@ -82,13 +83,7 @@ public sealed class VirtualCursorWindow : Window
     private void OnOpened(object? sender, EventArgs e)
     {
         var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-        if (handle != IntPtr.Zero)
-        {
-            var style = Win32.GetWindowLongPtr(handle, Win32.GWL_EXSTYLE).ToInt64();
-            style |= Win32.WS_EX_TOOLWINDOW;
-            Win32.SetWindowLongPtr(handle, Win32.GWL_EXSTYLE, new IntPtr(style));
-            Win32.SetWindowPos(handle, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
-        }
+        PlatformFactory.ApplyPickerWindow(handle);
         Activate();
         _surface.Focus();
         InvalidateVisual();

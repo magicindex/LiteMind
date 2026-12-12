@@ -4,7 +4,7 @@ using LiteMind.Client.Core;
 
 namespace LiteMind.Client.App.Platform.Windows;
 
-public sealed class WindowsInputService : IDisposable
+public sealed class WindowsInputService : IInputService
 {
     private readonly object _gate = new();
     private readonly List<StepDoc> _steps = new();

@@ -8,27 +8,54 @@
     <ApplicationIcon>Assets\litemind.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- 版本与版权元数据：会写入 exe 文件属性（详细信息）的版本/产品/公司/版权字段。 -->
-    <Version>2026.12.12.58</Version>
+    <Version>2026.12.12.59</Version>
     <Product>弱机智能 LiteMind</Product>
     <Company>cyberzero</Company>
     <Authors>cyberzero</Authors>
     <Copyright>Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发</Copyright>
-    <Description>弱机智能 LiteMind Windows 客户端：键鼠录制、自动回放与远程任务执行。</Description>
+    <Description>弱机智能 LiteMind 客户端（Windows / macOS）：键鼠录制、自动回放与远程任务执行。</Description>
     <NeutralLanguage>zh-CN</NeutralLanguage>
   </PropertyGroup>
+
+  <!-- 目标平台判定：优先用 RuntimeIdentifier，其次看构建机系统；只编译对应平台的那一份实现。
+       dotnet publish -r osx-x64 → macos；dotnet publish -r win-x64 或不带 RID → windows。 -->
+  <PropertyGroup>
+    <LiteMindTargetOS Condition="'$(LiteMindTargetOS)' == '' and '$(RuntimeIdentifier)' != '' and $(RuntimeIdentifier.StartsWith('osx'))">macos</LiteMindTargetOS>
+    <LiteMindTargetOS Condition="'$(LiteMindTargetOS)' == '' and '$(RuntimeIdentifier)' != '' and $(RuntimeIdentifier.StartsWith('win'))">windows</LiteMindTargetOS>
+    <LiteMindTargetOS Condition="'$(LiteMindTargetOS)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">macos</LiteMindTargetOS>
+    <LiteMindTargetOS Condition="'$(LiteMindTargetOS)' == ''">windows</LiteMindTargetOS>
+    <LiteMindIsMac>false</LiteMindIsMac>
+    <LiteMindIsMac Condition="'$(LiteMindTargetOS)' == 'macos'">true</LiteMindIsMac>
+  </PropertyGroup>
+
+  <!-- Windows 专有的清单与图标资源：macOS 构建不使用。 -->
+  <PropertyGroup Condition="'$(LiteMindIsMac)' == 'true'">
+    <ApplicationManifest />
+    <ApplicationIcon />
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(LiteMindIsMac)' == 'true'">
+    <Compile Remove="Platform\Windows\**" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(LiteMindIsMac)' != 'true'">
+    <Compile Remove="Platform\Mac\**" />
+  </ItemGroup>
+
 
   <!-- 发布体积优化：单文件压缩显著减小体积；关闭 R2R 与调试符号进一步瘦身（启动略慢）。 -->
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <PublishReadyToRun>false</PublishReadyToRun>
-    <!-- 单文件打包：所有托管 DLL + 原生 DLL + 运行时都塞进一个 exe -->
-    <PublishSingleFile>true</PublishSingleFile>
+    <!-- 单文件打包：所有托管 DLL + 原生 DLL + 运行时都塞进一个 exe。
+         macOS 走 .app 目录结构（单一可执行 + 同目录 dll），不做单文件，避免自解压目录影响签名。 -->
+    <PublishSingleFile Condition="'$(LiteMindIsMac)' != 'true'">true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
     <!-- 将 Avalonia / Skia / HarfBuzz 等原生 DLL 也装入单文件，运行时自动释放到临时目录，
          分发目录只需保留 exe；配合 self-contained 发布，无需目标系统预装 .NET。 -->
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <DebuggerSupport>false</DebuggerSupport>
-    <PublishTrimmed>true</PublishTrimmed>
+    <PublishTrimmed Condition="'$(LiteMindIsMac)' != 'true'">true</PublishTrimmed>
     <TrimMode>partial</TrimMode>
     <!-- 裁剪/发布默认会关闭基于反射的 System.Text.Json 序列化，导致 SettingsStore / LocalProjectStore /
          ServerClient 的 Deserialize<T>/Serialize<T> 抛 InvalidOperationException。这里显式重新启用反射，

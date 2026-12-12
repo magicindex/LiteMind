@@ -1,5 +1,5 @@
 using Avalonia;
-using LiteMind.Client.App.Platform.Windows;
+using LiteMind.Client.App.Platform;
 using System;
 
 namespace LiteMind.Client.App;
@@ -13,10 +13,10 @@ class Program
     public static void Main(string[] args)
     {
         // 单实例：已有客户端在运行时，把它的窗口唤到前台并直接退出，不启动第二个实例。
-        var mutex = SingleInstance.TryAcquire();
-        if (mutex == null)
+        var instance = PlatformFactory.TryAcquireSingleInstance();
+        if (instance == null)
         {
-            SingleInstance.ActivateExistingWindow();
+            PlatformFactory.ActivateExistingWindow();
             return;
         }
         try
@@ -25,8 +25,7 @@ class Program
         }
         finally
         {
-            mutex.ReleaseMutex();
-            mutex.Dispose();
+            instance.Dispose();
         }
     }
 

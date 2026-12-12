@@ -12,7 +12,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using Avalonia.Media;
-using LiteMind.Client.App.Platform.Windows;
+using LiteMind.Client.App.Platform;
 using LiteMind.Client.Core;
 
 namespace LiteMind.Client.App;
@@ -25,7 +25,7 @@ public sealed class FlowWindow : Window
     private readonly Func<string, Task<ProjectDoc>>? _reloadLocal;
     private readonly Func<ProjectDoc, Task> _runOnce;
     private readonly Action<string> _log;
-    private readonly WindowsInputService? _hooks;
+    private readonly IInputService? _hooks;
     private readonly TextBlock _titleText;
     private readonly StackPanel _blocks = new();
     /// <summary>当前渲染出的卡片控件，按节点顺序排列，用于步进跳转时滚动到目标卡片。</summary>
@@ -47,7 +47,7 @@ public sealed class FlowWindow : Window
     /// <summary>卡片拖动排序的数据格式，值为卡片当前下标。</summary>
     private const string StepMoveFormat = "litemind/step-move";
 
-    public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, WindowsInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<string, Task<ProjectDoc>>? reloadLocal = null)
+    public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, IInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<string, Task<ProjectDoc>>? reloadLocal = null)
     {
         _project = project;
         _server = server;
@@ -1281,7 +1281,7 @@ public sealed class FlowWindow : Window
             && locator.Window is { } window
             && locator.Offset is { } offset)
         {
-            var found = new WindowsWindowLocator().Find(
+            var found = PlatformFactory.WindowLocator.Find(
                 new WindowQuery(window.TitleRegex, window.ClassName, window.Process));
             if (found != null)
             {
@@ -1317,7 +1317,7 @@ public sealed class FlowWindow : Window
             return;
         }
 
-        var window = WindowsWindowLocator.GetWindowAtPoint(x, y);
+        var window = PlatformFactory.WindowLocator.GetAtPoint(x, y);
         if (window == null)
         {
             step.Locator.Mode = "absolute";
@@ -1991,7 +1991,7 @@ public sealed class FlowWindow : Window
     /// <summary>读取当前鼠标位置，作为新点击/拖动卡片的默认起点。</summary>
     private static (int X, int Y) CurrentCursor()
     {
-        return Win32.GetCursorPos(out var point) ? (point.X, point.Y) : (0, 0);
+        return PlatformFactory.GetCursorPosition();
     }
 
     internal static StepDoc CloneStep(StepDoc src) => new()
