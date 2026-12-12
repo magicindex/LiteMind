@@ -25,6 +25,8 @@ public sealed class FlowWindow : Window
     private readonly Func<Task<ProjectDoc>>? _reloadLocal;
     private readonly Func<ProjectDoc, Task> _runOnce;
     private readonly Action<string> _log;
+    private readonly WindowsInputService? _hooks;
+    private readonly TextBlock _titleText;
     private readonly StackPanel _blocks = new();
     private readonly TextBlock _status = new();
 
@@ -49,6 +51,7 @@ public sealed class FlowWindow : Window
         _reloadLocal = reloadLocal;
         _runOnce = runOnce;
         _log = log;
+        _hooks = hooks;
 
         Title = "积木流程 · " + project.Name;
         Icon = AppIcons.Window;
@@ -66,6 +69,7 @@ public sealed class FlowWindow : Window
             FontWeight = FontWeight.SemiBold,
             Foreground = new SolidColorBrush(Color.Parse("#14201A"))
         };
+        _titleText = title;
         var hint = new TextBlock
         {
             Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标。卡片右下角依次是启用、找图、复制、删除、详情，与浏览器端编辑器一致。按住卡片左侧 ⠿ 可拖动调整顺序。拖动节点拾取时「按下=起点、移动后松开=终点」自动记录位移；快捷键可点「拾取」直接按组合键录入。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。积木箱的积木可点击插入，也可直接拖到列表中的目标位置。",
@@ -201,12 +205,15 @@ public sealed class FlowWindow : Window
         var run = MakeIconButton("M8,5 L19,12 L8,19 Z", "执行当前选中的动作（仅验证这一步）· F5", "#FFFFFF", primary: true);
         run.Click += async (_, _) => await ExecuteSelectedAsync();
         // 步进：竖杠 + 播放三角，执行当前卡片后自动跳到下一张，便于逐步验证、随时修正。
-        var step = MakeIconButton("M5,4 L5,20 M8,5 L19,12 L8,19 Z", "步进：执行当前卡片后跳到下一张，逐步验证并随时修正 · F10", "#FFFFFF", primary: true);
+        var step = MakeIconButton("M5,4 L5,20 M8,5 L19,12 L8,19 Z", "步进：执行当前卡片后跳到下一张，逐步验证并随时修正 · F10（全局生效，焦点在目标程序上也能直接按）", "#FFFFFF", primary: true);
         step.Click += async (_, _) => await StepForwardAsync();
         var pickAbsolute = MakeIconButton("M12,3 A9,9 0 1 0 12,21 A9,9 0 1 0 12,3 M12,7 V17 M7,12 H17", "拾取坐标：记录屏幕上的固定像素位置，窗口移动后位置不变", "#14201A");
         pickAbsolute.Click += (_, _) => PickPoint(false);
         var save = MakeIconButton("M5,4 H16 L19,7 V20 H5 Z M8,4 V9 H15 V4 M8,20 V14 H16 V20", "保存当前流程（在线存服务器 / 单机存本地项目库）", "#14201A");
         save.Click += async (_, _) => await SaveAsync();
+        // 另存：复制当前全部卡片，用新名称创建新任务，原任务保持不变。
+        var saveAs = MakeIconButton("M5,4 H16 L19,7 V20 H5 Z M8,4 V9 H15 V4 M12,13 V19 M9,16 H15", "另存为新任务：复制当前流程并用新名称创建，原任务不变", "#14201A");
+        saveAs.Click += async (_, _) => await SaveAsAsync();
 
         var batchLabel = new TextBlock
         {
@@ -255,6 +262,7 @@ public sealed class FlowWindow : Window
         row.Children.Add(step);
         row.Children.Add(pickAbsolute);
         row.Children.Add(save);
+        row.Children.Add(saveAs);
         row.Children.Add(separator);
         row.Children.Add(batchLabel);
         row.Children.Add(batchDelayBox);
@@ -272,6 +280,27 @@ public sealed class FlowWindow : Window
             var picker = _virtualPicker;
             _virtualPicker = null;
             picker?.Close();
+        };
+
+        // F10 步进改为全局热键：执行完一步后即使焦点在目标程序上，也能直接再按 F10 继续，
+        // 不需要先用鼠标点回积木窗口。
+        Opened += (_, _) =>
+        {
+            if (_hooks == null)
+            {
+                return;
+            }
+            _hooks.StepRequested += OnGlobalStepRequested;
+            _hooks.StepHotkeyEnabled = true;
+        };
+        Closed += (_, _) =>
+        {
+            if (_hooks == null)
+            {
+                return;
+            }
+            _hooks.StepRequested -= OnGlobalStepRequested;
+            _hooks.StepHotkeyEnabled = false;
         };
 
         // 积木流程页快捷键：F5 执行当前动作、F10 步进（与常见调试器习惯一致）。
@@ -1218,6 +1247,70 @@ public sealed class FlowWindow : Window
         catch (Exception ex)
         {
             SetStatus("保存失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>全局 F10 步进：键盘钩子线程回调，切回 UI 线程执行，执行中忽略重复触发。</summary>
+    private void OnGlobalStepRequested()
+    {
+        Dispatcher.UIThread.Post(async () =>
+        {
+            if (_running)
+            {
+                return;
+            }
+            await StepForwardAsync();
+        });
+    }
+
+    /// <summary>另存为：复制当前全部卡片，用新名称创建一个新任务，原任务保持不变；之后保存写入新任务。</summary>
+    private async Task SaveAsAsync()
+    {
+        var dialog = new NamePromptWindow(
+            _project.Name + " 副本",
+            "另存为新任务",
+            "输入新任务名称",
+            "会用当前全部卡片创建新任务，原任务保持不变；另存后「保存」写入新任务。");
+        var name = await dialog.ShowDialog<string?>(this);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return;
+        }
+        name = name.Trim();
+        try
+        {
+            var steps = _project.Steps.Select(CloneStep).ToList();
+            if (_saveLocal != null)
+            {
+                var copy = new ProjectDoc
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Name = name,
+                    Steps = steps,
+                    CreatedAt = DateTimeOffset.Now,
+                    UpdatedAt = DateTimeOffset.Now
+                };
+                _project = await _saveLocal(copy);
+            }
+            else if (_server != null)
+            {
+                _project = await _server.UploadProjectAsync(name, steps, CancellationToken.None);
+            }
+            else
+            {
+                SetStatus("另存失败：未连接服务器且无本地项目。");
+                return;
+            }
+            _selected = -1;
+            Title = "积木流程 · " + _project.Name;
+            _titleText.Text = _project.Name;
+            RenderBlocks();
+            SetStatus($"已另存为新任务「{_project.Name}」，后续保存将写入该任务。");
+            _log($"流程已另存为新任务：{_project.Name}");
+        }
+        catch (Exception ex)
+        {
+            SetStatus("另存失败：" + ex.Message);
         }
     }
 

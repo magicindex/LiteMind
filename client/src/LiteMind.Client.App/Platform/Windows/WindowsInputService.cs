@@ -45,6 +45,12 @@ public sealed class WindowsInputService : IDisposable
     /// <summary>是否有流程正在执行，供 Esc 快捷键判断是否拦截。</summary>
     public bool ExecutionActive { get; set; }
 
+    /// <summary>积木流程页打开期间置为 true：此时 F10 作为「步进」全局热键，目标窗口在前台也能触发。</summary>
+    public bool StepHotkeyEnabled { get; set; }
+
+    /// <summary>全局 F10 步进请求（在键盘钩子线程触发，订阅方需自行切回 UI 线程）。</summary>
+    public event Action? StepRequested;
+
     /// <summary>执行自动化时锁定物理鼠标：吞掉所有非注入的物理鼠标消息（移动/按键/滚轮），
     /// 程序通过 SendInput/SetCursorPos 注入的动作带 LLMHF_INJECTED，不受影响。结束或 Esc 停止后解锁。</summary>
     public void SetMouseLock(bool enabled) => _mouseLocked = enabled;
@@ -265,6 +271,12 @@ public sealed class WindowsInputService : IDisposable
                 {
                     ToggleRecordingRequested?.Invoke();
                     return Win32.CallNextHookEx(_keyHook, nCode, wParam, lParam);
+                }
+                if (keyDown && data.vkCode == 0x79 && StepHotkeyEnabled)
+                {
+                    // F10：积木流程页打开时作为全局步进热键。吞掉按键，避免触发目标程序的菜单。
+                    StepRequested?.Invoke();
+                    return 1;
                 }
                 if (keyDown && data.vkCode == 0x1B && _pickingClick)
                 {
