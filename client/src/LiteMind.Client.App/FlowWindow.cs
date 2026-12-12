@@ -219,7 +219,7 @@ public sealed class FlowWindow : Window
 
         var batchLabel = new TextBlock
         {
-            Text = "全部延时",
+            Text = "统一延时",
             FontSize = 12,
             Foreground = new SolidColorBrush(Color.Parse("#66756D")),
             VerticalAlignment = VerticalAlignment.Center,
@@ -231,9 +231,11 @@ public sealed class FlowWindow : Window
             Height = 32,
             VerticalContentAlignment = VerticalAlignment.Center
         };
-        batchDelayBox.Text = _project.Steps.Count > 0
-            ? (DelayMs(_project.Steps[0]) / 1000.0).ToString("0.#", CultureInfo.InvariantCulture)
-            : "1";
+        batchDelayBox.Text = BatchDelayText(0);
+        // 统一设置的目标：延时执行（本卡动作前等待）或延时跳转（本卡完成后等待下一卡）。
+        var batchMode = MakeCombo(new[] { "延时执行", "延时跳转" }, 0,
+            index => batchDelayBox.Text = BatchDelayText(index), 88);
+        batchMode.VerticalAlignment = VerticalAlignment.Center;
         var batchUnit = new TextBlock
         {
             Text = "秒",
@@ -241,8 +243,8 @@ public sealed class FlowWindow : Window
             Foreground = new SolidColorBrush(Color.Parse("#66756D")),
             VerticalAlignment = VerticalAlignment.Center
         };
-        var batchApply = MakeIconButton("M5,12 L10,17 L19,7", "把延时应用到全部节点", "#14201A");
-        batchApply.Click += (_, _) => ApplyDelayToAll(batchDelayBox);
+        var batchApply = MakeIconButton("M5,12 L10,17 L19,7", "把选中的延时项目应用到全部节点", "#14201A");
+        batchApply.Click += (_, _) => ApplyDelayToAll(batchDelayBox, batchMode.SelectedIndex == 1);
 
         var separator = new Border
         {
@@ -267,6 +269,7 @@ public sealed class FlowWindow : Window
         row.Children.Add(saveAs);
         row.Children.Add(separator);
         row.Children.Add(batchLabel);
+        row.Children.Add(batchMode);
         row.Children.Add(batchDelayBox);
         row.Children.Add(batchUnit);
         row.Children.Add(batchApply);
@@ -1036,22 +1039,38 @@ public sealed class FlowWindow : Window
         return null;
     }
 
-    /// <summary>一键把所有卡片的延时执行时间统一为指定秒数。</summary>
-    private void ApplyDelayToAll(TextBox box)
+    /// <summary>底部「统一延时」输入框的显示值：按选中的延时类型取第一张卡片的秒数。</summary>
+    private string BatchDelayText(int mode)
+    {
+        var ms = _project.Steps.Count == 0
+            ? (mode == 0 ? DefaultDelayMs : 0)
+            : (mode == 0 ? DelayMs(_project.Steps[0]) : AfterMs(_project.Steps[0]));
+        return (ms / 1000.0).ToString("0.#", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>一键把所有卡片的「延时执行」或「延时跳转」统一为指定秒数。</summary>
+    private void ApplyDelayToAll(TextBox box, bool afterDelay)
     {
         if (!double.TryParse((box.Text ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
         {
-            seconds = 1;
+            seconds = afterDelay ? 0 : 1;
         }
         var ms = Math.Max(0, (int)Math.Round(seconds * 1000));
         foreach (var step in _project.Steps)
         {
-            SetDelayMs(step, ms);
+            if (afterDelay)
+            {
+                SetAfterMs(step, ms);
+            }
+            else
+            {
+                SetDelayMs(step, ms);
+            }
         }
         var display = (ms / 1000.0).ToString("0.#", CultureInfo.InvariantCulture);
         box.Text = display;
         RenderBlocks();
-        SetStatus($"已将 {_project.Steps.Count} 个卡片的延时统一为 {display} 秒，记得保存。");
+        SetStatus($"已将 {_project.Steps.Count} 个卡片的{(afterDelay ? "延时跳转" : "延时执行")}统一为 {display} 秒，记得保存。");
     }
 
     private void PickPoint(bool windowMode)
@@ -1416,7 +1435,7 @@ public sealed class FlowWindow : Window
         });
     }
 
-    /// <summary>卡片底行：左侧延时执行，右侧操作按钮（启用 → 找图 → 复制 → 删除 → 详情），与服务器端编辑器一致。</summary>
+    /// <summary>卡片底行：左侧「延时执行 + 延时跳转」排在同一行，右侧操作按钮（启用 → 找图 → 复制 → 删除 → 详情）。</summary>
     private Control BuildBottomRow(StepDoc step, int index, TextBlock summary)
     {
         var grid = new Grid
@@ -1424,10 +1443,19 @@ public sealed class FlowWindow : Window
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
             Margin = new Thickness(0, 2, 0, 0)
         };
-        var left = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var delay = BuildDelayRow(step, summary);
-        delay.Margin = new Thickness(0, 0, 10, 0);
+        delay.Margin = new Thickness(0, 0, 8, 0);
         left.Children.Add(delay);
+        // 两种延时之间用极细分隔线区分，避免并排后看成一整块。
+        left.Children.Add(new Border
+        {
+            Width = 1,
+            Height = 14,
+            Background = new SolidColorBrush(Color.Parse("#DCE5DF")),
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
         left.Children.Add(BuildAfterDelayRow(step));
         grid.Children.Add(left);
         var actions = BuildActions(step, index);
