@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -592,9 +593,9 @@ public partial class MainWindow : Window
                 .OrderByDescending(project => project.UpdatedAt)
                 .ToList();
             // 服务器项目在前，未上传的本地项目追加在后面并标 LOCAL，方便手动上传。
-            var serverNames = new HashSet<string>(serverProjects.Select(p => p.Name), StringComparer.Ordinal);
+            // 即使与服务器项目同名也照常显示（否则用户看不到这些未上传的项目）。
             var pending = LocalProjectStore.List()
-                .Where(p => !p.Uploaded && !serverNames.Contains(p.Name))
+                .Where(p => !p.Uploaded)
                 .OrderByDescending(p => p.UpdatedAt)
                 .ToList();
             _projects = serverProjects.Concat(pending).ToList();
@@ -627,7 +628,8 @@ public partial class MainWindow : Window
 
     /// <summary>联网后的项目同步：
     /// 1) 把服务器项目写入本地库（断网后仍能使用最新版本）；
-    /// 2) 发现未上传的本地项目时先询问，确认后再逐个上传，重名由用户选择处理方式。</summary>
+    /// 2) 发现未上传的本地项目时先询问，确认后再逐个上传，重名由用户选择处理方式；
+    /// 3) 已同步项目的本地副本若被离线改过（内容与服务器不同），询问是否上传覆盖服务器。</summary>
     private async Task SyncProjectsAsync()
     {
         var server = _server;
@@ -638,7 +640,7 @@ public partial class MainWindow : Window
         try
         {
             var serverProjects = (await server.GetProjectsAsync(CancellationToken.None)).ToList();
-            await SyncServerProjectsToLocalAsync(server, serverProjects);
+            var changedLocals = await SyncServerProjectsToLocalAsync(server, serverProjects);
 
             var pending = LocalProjectStore.List()
                 .Where(p => !p.Uploaded)
@@ -662,6 +664,61 @@ public partial class MainWindow : Window
                     AppendLog($"已发现 {pending.Count} 个未上传的本地项目（列表标 LOCAL），本次未上传。");
                 }
             }
+
+            if (changedLocals.Count > 0)
+            {
+                var choice = await new ChoiceWindow(
+                    "本地有离线改动",
+                    $"以下项目在本地被修改过，服务器上仍是旧内容：\n{string.Join("、", changedLocals.Select(p => p.Name))}\n\n是否上传覆盖服务器？",
+                    new[] { "上传覆盖", "保留服务器版本" }).ShowDialog<int>(this);
+                if (choice == 0)
+                {
+                    foreach (var local in changedLocals)
+                    {
+                        if (string.IsNullOrEmpty(local.ServerId))
+                        {
+                            continue;
+                        }
+                        try
+                        {
+                            await server.UpdateProjectAsync(local.ServerId, local.Name, local.Steps, CancellationToken.None);
+                            MarkUploaded(local, local.ServerId);
+                            AppendLog($"本地改动已上传覆盖服务器项目「{local.Name}」。");
+                        }
+                        catch (Exception ex)
+                        {
+                            AppendLog($"上传本地改动「{local.Name}」失败：{ex.Message}");
+                        }
+                    }
+                }
+                else
+                {
+                    // 选择保留服务器版本：用服务器内容覆盖本地副本，避免下次连接再次判定为「离线改动」。
+                    foreach (var local in changedLocals)
+                    {
+                        if (string.IsNullOrEmpty(local.ServerId))
+                        {
+                            continue;
+                        }
+                        try
+                        {
+                            var full = await server.GetProjectAsync(local.ServerId, CancellationToken.None);
+                            local.Name = full.Name;
+                            local.Steps = full.Steps;
+                            local.CreatedAt = full.CreatedAt;
+                            local.UpdatedAt = full.UpdatedAt;
+                            local.Uploaded = true;
+                            local.ServerId = full.Id;
+                            LocalProjectStore.Save(local, touchTimestamp: false);
+                        }
+                        catch (Exception ex)
+                        {
+                            AppendLog($"下载服务器版本「{local.Name}」失败：{ex.Message}");
+                        }
+                    }
+                    AppendLog("已保留服务器版本，本地离线改动已被服务器内容覆盖。");
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -673,13 +730,27 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>把服务器项目落地到本地库：本地没有就新增，服务器版本更新就覆盖；保留服务器时间戳。</summary>
-    private static async Task SyncServerProjectsToLocalAsync(ServerClient server, List<ProjectDoc> serverProjects)
+    /// <summary>把服务器项目落地到本地库：本地没有就新增，服务器版本更新就覆盖；保留服务器时间戳。
+    /// 返回「本地副本比服务器新且内容不同」的项目，交给调用方询问是否上传。</summary>
+    private async Task<List<ProjectDoc>> SyncServerProjectsToLocalAsync(ServerClient server, List<ProjectDoc> serverProjects)
     {
+        var changed = new List<ProjectDoc>();
         var locals = LocalProjectStore.List();
         foreach (var serverProject in serverProjects)
         {
             var existing = locals.FirstOrDefault(l => l.ServerId == serverProject.Id || l.Id == serverProject.Id);
+            if (existing != null && existing.ServerId == serverProject.Id && existing.UpdatedAt > serverProject.UpdatedAt)
+            {
+                // 本地副本的时间更新：可能是离线改过，拉取服务器完整卡片比对内容，避免误判。
+                var serverSteps = serverProject.Steps.Count > 0
+                    ? serverProject.Steps
+                    : (await server.GetProjectAsync(serverProject.Id, CancellationToken.None)).Steps;
+                if (!StepsEqual(existing.Steps, serverSteps))
+                {
+                    changed.Add(existing);
+                    continue;
+                }
+            }
             if (existing != null && existing.UpdatedAt >= serverProject.UpdatedAt)
             {
                 // 本地副本已是最新：只补标同步信息。
@@ -709,7 +780,23 @@ public partial class MainWindow : Window
             };
             LocalProjectStore.Save(copy, touchTimestamp: false);
         }
+
+        // 服务器上已删除的项目：本地副本保留（可离线用），仅提示，避免误删数据。
+        if (serverProjects.Count > 0)
+        {
+            var serverIds = new HashSet<string>(serverProjects.Select(p => p.Id), StringComparer.Ordinal);
+            var orphans = locals.Count(l => l.Uploaded && !string.IsNullOrEmpty(l.ServerId) && !serverIds.Contains(l.ServerId!));
+            if (orphans > 0)
+            {
+                AppendLog($"[同步] 服务器上已不存在 {orphans} 个项目的对应记录，本地副本已保留。");
+            }
+        }
+        return changed;
     }
+
+    /// <summary>比较两份卡片内容是否一致（用于判断本地副本是否被离线改过）。</summary>
+    private static bool StepsEqual(List<StepDoc> a, List<StepDoc> b) =>
+        string.Equals(JsonSerializer.Serialize(a), JsonSerializer.Serialize(b), StringComparison.Ordinal);
 
     /// <summary>上传单个未同步的本地项目；重名时让用户选择重命名上传 / 覆盖服务器项目 / 跳过。</summary>
     private async Task PromptUploadLocalAsync(ServerClient server, ProjectDoc local, List<ProjectDoc> serverProjects)
@@ -717,9 +804,13 @@ public partial class MainWindow : Window
         try
         {
             var name = local.Name;
-            var conflict = serverProjects.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.Ordinal));
-            if (conflict != null)
+            while (true)
             {
+                var conflict = serverProjects.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.Ordinal));
+                if (conflict == null)
+                {
+                    break;
+                }
                 var action = await new ChoiceWindow(
                     "项目重名",
                     $"服务器已存在同名项目「{conflict.Name}」，本地项目「{local.Name}」如何处理？",
@@ -736,21 +827,19 @@ public partial class MainWindow : Window
                         AppendLog($"已跳过本地项目「{local.Name}」。");
                         return;
                     }
+                    // 新名称可能仍与服务器项目重名：回到循环重新校验。
                     name = input.Trim();
-                    conflict = null;
+                    continue;
                 }
-                else if (action == 1)
+                if (action == 1)
                 {
                     await server.UpdateProjectAsync(conflict.Id, name, local.Steps, CancellationToken.None);
                     MarkUploaded(local, conflict.Id);
                     AppendLog($"本地项目「{local.Name}」已覆盖服务器同名项目。");
                     return;
                 }
-                else
-                {
-                    AppendLog($"已跳过本地项目「{local.Name}」。");
-                    return;
-                }
+                AppendLog($"已跳过本地项目「{local.Name}」。");
+                return;
             }
 
             var created = await server.UploadProjectAsync(name, local.Steps, CancellationToken.None);
@@ -1710,13 +1799,12 @@ public partial class MainWindow : Window
         }
         try
         {
-            // LOCAL 项目还没在服务器上：直接按当前内容上传，成功后标为已同步。
+            // LOCAL 项目还没在服务器上：按当前内容上传，重名时询问用户处理方式。
             var local = LocalProjectStore.Get(project.Id);
             if (local != null && !local.Uploaded)
             {
-                var created = await _server.UploadProjectAsync(local.Name, local.Steps, CancellationToken.None);
-                MarkUploaded(local, created.Id);
-                AppendLog($"本地项目「{local.Name}」已上传到服务器。");
+                var serverProjects = (await _server.GetProjectsAsync(CancellationToken.None)).ToList();
+                await PromptUploadLocalAsync(_server, local, serverProjects);
                 await RefreshProjectsAsync();
                 return;
             }
