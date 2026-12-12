@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -33,6 +33,10 @@ public partial class MainWindow : Window
     private List<ProjectDoc> _projects = new();
     /// <summary>与 _projects 平行：true 表示该行是尚未上传服务器的本地项目（列表显示 LOCAL 标志）。</summary>
     private List<bool> _projectLocalOnly = new();
+    /// <summary>与 _projects 平行：true 表示该行是本次运行期间缓存的服务器项目（退出软件后失效）。</summary>
+    private List<bool> _projectCached = new();
+    /// <summary>服务器项目的会话缓存：连接后下拉到内存，退出软件前可离线执行，重启后需重新拉取。</summary>
+    private readonly Dictionary<string, ProjectDoc> _serverCache = new();
     private List<StepDoc> _lastRecording = new();
     private CancellationTokenSource? _runCts;
     private System.Threading.Timer? _heartbeatTimer;
@@ -82,6 +86,8 @@ public partial class MainWindow : Window
         });
         _overlay.CountdownEnded += () => Dispatcher.UIThread.Post(() => MiniRing.Progress = 0);
         _settings = SettingsStore.Load();
+        // 服务器项目只在本次运行期间缓存：上次运行落盘的服务器副本启动时清掉，连接后重新拉取。
+        LocalProjectStore.PurgeSynced();
         // 启动时优先回到上次拖动后的位置；没有记录或该位置已不在任何屏幕内则保持居中显示。
         RestoreSavedWindowPosition();
         PositionChanged += (_, _) => ScheduleSaveWindowPosition();
@@ -400,10 +406,24 @@ public partial class MainWindow : Window
     {
         try
         {
+            // 本地项目每次都加载；本次运行已从服务器下拉的项目追加在后面（缓存行）。
             _projects = LocalProjectStore.List();
             _projectLocalOnly = Enumerable.Repeat(false, _projects.Count).ToList();
+            _projectCached = Enumerable.Repeat(false, _projects.Count).ToList();
+            foreach (var cached in _serverCache.Values.OrderByDescending(p => p.UpdatedAt))
+            {
+                if (_projects.Any(p => p.Id == cached.Id))
+                {
+                    continue;
+                }
+                _projects.Add(cached);
+                _projectLocalOnly.Add(false);
+                _projectCached.Add(true);
+            }
             ShowProjects();
-            AppendLog($"已加载 {_projects.Count} 个本地项目（{LocalProjectStore.FolderPath}）");
+            AppendLog(_serverCache.Count > 0
+                ? $"已加载 {_projects.Count} 个本地项目（含 {_serverCache.Count} 个本次会话缓存的服务器项目，关闭软件后需重新拉取）"
+                : $"已加载 {_projects.Count} 个本地项目（{LocalProjectStore.FolderPath}）");
         }
         catch (Exception ex)
         {
@@ -411,18 +431,30 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>按 _projects 与 _projectLocalOnly 生成列表显示文本；本地未上传项目带 LOCAL 标志。</summary>
+    /// <summary>按 _projects 与来源标志生成列表显示文本：未上传本地项目带 LOCAL，会话缓存的服务器项目带「缓存」。</summary>
     private void ShowProjects()
     {
         ProjectsList.ItemsSource = _projects
             .Select((project, i) => IsLocalRow(i)
                 ? $"〔LOCAL〕{project.Name}（{project.Steps.Count} 节点）"
-                : $"{project.Name}（{project.Steps.Count} 节点）")
+                : IsCachedRow(i)
+                    ? $"{project.Name}（{project.Steps.Count} 节点 · 缓存）"
+                    : $"{project.Name}（{project.Steps.Count} 节点）")
             .ToList();
     }
 
     /// <summary>该行是否是仅存在于本地（未上传服务器）的项目。</summary>
     private bool IsLocalRow(int index) => index >= 0 && index < _projectLocalOnly.Count && _projectLocalOnly[index];
+
+    /// <summary>该行是否是本次运行期间从服务器下拉的缓存项目。</summary>
+    private bool IsCachedRow(int index) => index >= 0 && index < _projectCached.Count && _projectCached[index];
+
+    /// <summary>读取用于执行/编辑的项目：优先本地文件，其次会话缓存，最后列表里的对象。</summary>
+    private ProjectDoc GetLocalOrCached(int index)
+    {
+        var id = _projects[index].Id;
+        return LocalProjectStore.Get(id) ?? _serverCache.GetValueOrDefault(id) ?? _projects[index];
+    }
 
     /// <summary>刷新主界面只读的服务器地址显示：http://ip:端口@用户名。</summary>
     private void UpdateServerDisplay()
@@ -602,6 +634,7 @@ public partial class MainWindow : Window
             _projectLocalOnly = Enumerable.Repeat(false, serverProjects.Count)
                 .Concat(Enumerable.Repeat(true, pending.Count))
                 .ToList();
+            _projectCached = Enumerable.Repeat(false, _projects.Count).ToList();
             ShowProjects();
             AppendLog(pending.Count > 0
                 ? $"已加载 {serverProjects.Count} 个服务器项目，另有 {pending.Count} 个本地项目未上传（标 LOCAL）"
@@ -627,9 +660,8 @@ public partial class MainWindow : Window
     }
 
     /// <summary>联网后的项目同步：
-    /// 1) 把服务器项目写入本地库（断网后仍能使用最新版本）；
-    /// 2) 发现未上传的本地项目时先询问，确认后再逐个上传，重名由用户选择处理方式；
-    /// 3) 已同步项目的本地副本若被离线改过（内容与服务器不同），询问是否上传覆盖服务器。</summary>
+    /// 1) 把服务器项目下拉到内存缓存：本次运行期间可离线执行，关闭软件后失效、下次连接重新拉取；
+    /// 2) 发现未上传的本地项目时先询问，确认后再逐个上传，重名由用户选择处理方式。</summary>
     private async Task SyncProjectsAsync()
     {
         var server = _server;
@@ -640,7 +672,23 @@ public partial class MainWindow : Window
         try
         {
             var serverProjects = (await server.GetProjectsAsync(CancellationToken.None)).ToList();
-            var changedLocals = await SyncServerProjectsToLocalAsync(server, serverProjects);
+            _serverCache.Clear();
+            foreach (var serverProject in serverProjects)
+            {
+                try
+                {
+                    // 列表接口可能不含卡片，取完整项目再缓存。
+                    var full = serverProject.Steps.Count > 0
+                        ? serverProject
+                        : await server.GetProjectAsync(serverProject.Id, CancellationToken.None);
+                    _serverCache[serverProject.Id] = full;
+                }
+                catch (Exception ex)
+                {
+                    AppendLog($"下载项目「{serverProject.Name}」失败：{ex.Message}");
+                }
+            }
+            AppendLog($"已从服务器下拉 {_serverCache.Count} 个项目到本地缓存（本次运行可离线执行，关闭软件后需重新拉取）。");
 
             var pending = LocalProjectStore.List()
                 .Where(p => !p.Uploaded)
@@ -664,61 +712,6 @@ public partial class MainWindow : Window
                     AppendLog($"已发现 {pending.Count} 个未上传的本地项目（列表标 LOCAL），本次未上传。");
                 }
             }
-
-            if (changedLocals.Count > 0)
-            {
-                var choice = await new ChoiceWindow(
-                    "本地有离线改动",
-                    $"以下项目在本地被修改过，服务器上仍是旧内容：\n{string.Join("、", changedLocals.Select(p => p.Name))}\n\n是否上传覆盖服务器？",
-                    new[] { "上传覆盖", "保留服务器版本" }).ShowDialog<int>(this);
-                if (choice == 0)
-                {
-                    foreach (var local in changedLocals)
-                    {
-                        if (string.IsNullOrEmpty(local.ServerId))
-                        {
-                            continue;
-                        }
-                        try
-                        {
-                            await server.UpdateProjectAsync(local.ServerId, local.Name, local.Steps, CancellationToken.None);
-                            MarkUploaded(local, local.ServerId);
-                            AppendLog($"本地改动已上传覆盖服务器项目「{local.Name}」。");
-                        }
-                        catch (Exception ex)
-                        {
-                            AppendLog($"上传本地改动「{local.Name}」失败：{ex.Message}");
-                        }
-                    }
-                }
-                else
-                {
-                    // 选择保留服务器版本：用服务器内容覆盖本地副本，避免下次连接再次判定为「离线改动」。
-                    foreach (var local in changedLocals)
-                    {
-                        if (string.IsNullOrEmpty(local.ServerId))
-                        {
-                            continue;
-                        }
-                        try
-                        {
-                            var full = await server.GetProjectAsync(local.ServerId, CancellationToken.None);
-                            local.Name = full.Name;
-                            local.Steps = full.Steps;
-                            local.CreatedAt = full.CreatedAt;
-                            local.UpdatedAt = full.UpdatedAt;
-                            local.Uploaded = true;
-                            local.ServerId = full.Id;
-                            LocalProjectStore.Save(local, touchTimestamp: false);
-                        }
-                        catch (Exception ex)
-                        {
-                            AppendLog($"下载服务器版本「{local.Name}」失败：{ex.Message}");
-                        }
-                    }
-                    AppendLog("已保留服务器版本，本地离线改动已被服务器内容覆盖。");
-                }
-            }
         }
         catch (Exception ex)
         {
@@ -729,75 +722,6 @@ public partial class MainWindow : Window
             await RefreshProjectsAsync();
         }
     }
-
-    /// <summary>把服务器项目落地到本地库：本地没有就新增，服务器版本更新就覆盖；保留服务器时间戳。
-    /// 返回「本地副本比服务器新且内容不同」的项目，交给调用方询问是否上传。</summary>
-    private async Task<List<ProjectDoc>> SyncServerProjectsToLocalAsync(ServerClient server, List<ProjectDoc> serverProjects)
-    {
-        var changed = new List<ProjectDoc>();
-        var locals = LocalProjectStore.List();
-        foreach (var serverProject in serverProjects)
-        {
-            var existing = locals.FirstOrDefault(l => l.ServerId == serverProject.Id || l.Id == serverProject.Id);
-            if (existing != null && existing.ServerId == serverProject.Id && existing.UpdatedAt > serverProject.UpdatedAt)
-            {
-                // 本地副本的时间更新：可能是离线改过，拉取服务器完整卡片比对内容，避免误判。
-                var serverSteps = serverProject.Steps.Count > 0
-                    ? serverProject.Steps
-                    : (await server.GetProjectAsync(serverProject.Id, CancellationToken.None)).Steps;
-                if (!StepsEqual(existing.Steps, serverSteps))
-                {
-                    changed.Add(existing);
-                    continue;
-                }
-            }
-            if (existing != null && existing.UpdatedAt >= serverProject.UpdatedAt)
-            {
-                // 本地副本已是最新：只补标同步信息。
-                if (!existing.Uploaded)
-                {
-                    existing.Uploaded = true;
-                    existing.ServerId ??= serverProject.Id;
-                    LocalProjectStore.Save(existing, touchTimestamp: false);
-                }
-                continue;
-            }
-            var steps = serverProject.Steps;
-            if (steps.Count == 0)
-            {
-                // 列表接口可能不含卡片，取完整项目再落地。
-                steps = (await server.GetProjectAsync(serverProject.Id, CancellationToken.None)).Steps;
-            }
-            var copy = new ProjectDoc
-            {
-                Id = existing?.Id ?? serverProject.Id,
-                Name = serverProject.Name,
-                Steps = steps,
-                CreatedAt = serverProject.CreatedAt,
-                UpdatedAt = serverProject.UpdatedAt,
-                Uploaded = true,
-                ServerId = serverProject.Id
-            };
-            LocalProjectStore.Save(copy, touchTimestamp: false);
-        }
-
-        // 服务器上已删除的项目：本地副本保留（可离线用），仅提示，避免误删数据。
-        if (serverProjects.Count > 0)
-        {
-            var serverIds = new HashSet<string>(serverProjects.Select(p => p.Id), StringComparer.Ordinal);
-            var orphans = locals.Count(l => l.Uploaded && !string.IsNullOrEmpty(l.ServerId) && !serverIds.Contains(l.ServerId!));
-            if (orphans > 0)
-            {
-                AppendLog($"[同步] 服务器上已不存在 {orphans} 个项目的对应记录，本地副本已保留。");
-            }
-        }
-        return changed;
-    }
-
-    /// <summary>比较两份卡片内容是否一致（用于判断本地副本是否被离线改过）。</summary>
-    private static bool StepsEqual(List<StepDoc> a, List<StepDoc> b) =>
-        string.Equals(JsonSerializer.Serialize(a), JsonSerializer.Serialize(b), StringComparison.Ordinal);
-
     /// <summary>上传单个未同步的本地项目；重名时让用户选择重命名上传 / 覆盖服务器项目 / 跳过。</summary>
     private async Task PromptUploadLocalAsync(ServerClient server, ProjectDoc local, List<ProjectDoc> serverProjects)
     {
@@ -1313,13 +1237,23 @@ public partial class MainWindow : Window
         // 单机模式或仅本地的项目：本地删除只需确认，无需服务器密码。
         if (_server == null || IsLocalRow(index))
         {
+            var cachedOnly = _server == null && IsCachedRow(index);
             var confirm = new ConfirmWindow(
                 "删除项目",
-                $"删除本地项目「{project.Name}」？此操作不可恢复。",
+                cachedOnly
+                    ? $"从本地缓存移除「{project.Name}」？服务器上的项目不受影响，重新连接后会再次拉取。"
+                    : $"删除本地项目「{project.Name}」？此操作不可恢复。",
                 "删除");
             var ok = await confirm.ShowDialog<bool>(this);
             if (!ok)
             {
+                return;
+            }
+            if (cachedOnly)
+            {
+                _serverCache.Remove(project.Id);
+                AppendLog($"已从本地缓存移除「{project.Name}」。");
+                await ReloadProjectsAsync();
                 return;
             }
             if (LocalProjectStore.Delete(project.Id))
@@ -1639,11 +1573,11 @@ public partial class MainWindow : Window
 
         try
         {
-            // 单机模式或仅本地的项目：从本地项目库读取；在线项目：从服务器读取（含完整步骤）。
+            // 单机模式或仅本地的项目：本地优先、其次本次会话缓存的服务器项目。
             ProjectDoc project;
             if (_server == null || IsLocalRow(index))
             {
-                project = LocalProjectStore.Get(_projects[index].Id) ?? _projects[index];
+                project = GetLocalOrCached(index);
             }
             else
             {
@@ -1762,6 +1696,12 @@ public partial class MainWindow : Window
         // 单机模式或 LOCAL 项目：直接改本地文件的名称并保存。
         if (_server == null || IsLocalRow(index))
         {
+            // 会话缓存里的服务器项目重命名不会同步到服务器，重新连接后会还原，直接提示。
+            if (_server == null && IsCachedRow(index))
+            {
+                AppendLog("该项目是本次会话缓存的服务器项目，重命名请先连接服务器。");
+                return;
+            }
             try
             {
                 var full = LocalProjectStore.Get(project.Id) ?? project;
@@ -1829,20 +1769,33 @@ public partial class MainWindow : Window
         }
         try
         {
-            // 单机模式或 LOCAL 项目：从本地读取并把保存/重载回调指向本地项目库。
+            // 单机模式或 LOCAL 项目：本地读取；缓存行改写内存缓存，本地项目写本地库。
             var localRow = _server == null || IsLocalRow(index);
+            var cachedRow = _server == null && IsCachedRow(index);
             ProjectDoc project;
             Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null;
             Func<string, Task<ProjectDoc>>? reloadLocal = null;
             if (localRow)
             {
-                project = LocalProjectStore.Get(_projects[index].Id) ?? _projects[index];
-                saveLocal = p =>
+                project = GetLocalOrCached(index);
+                if (cachedRow)
                 {
-                    LocalProjectStore.Save(p);
-                    return Task.FromResult(p);
-                };
-                reloadLocal = id => Task.FromResult(LocalProjectStore.Get(id) ?? project);
+                    saveLocal = p =>
+                    {
+                        _serverCache[p.Id] = p;
+                        return Task.FromResult(p);
+                    };
+                    reloadLocal = id => Task.FromResult(_serverCache.GetValueOrDefault(id) ?? project);
+                }
+                else
+                {
+                    saveLocal = p =>
+                    {
+                        LocalProjectStore.Save(p);
+                        return Task.FromResult(p);
+                    };
+                    reloadLocal = id => Task.FromResult(LocalProjectStore.Get(id) ?? project);
+                }
             }
             else
             {

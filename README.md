@@ -6,7 +6,7 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 
 
 | 组件 | 当前版本 | 安装包 |
 | --- | --- | --- |
-| Windows 客户端（x64，自包含单文件） | 2026.12.12.50 | [LiteMind.Client-2026.12.12.50-win-x64.exe](dist/LiteMind.Client-2026.12.12.50-win-x64.exe) |
+| Windows 客户端（x64，自包含单文件） | 2026.12.12.51 | [LiteMind.Client-2026.12.12.51-win-x64.exe](dist/LiteMind.Client-2026.12.12.51-win-x64.exe) |
 | 飞牛 fnOS 服务端（x86_64） | 0.1.15 | [cyberzero.litemind-0.1.15.fpk](dist/cyberzero.litemind-0.1.15.fpk) |
 | Docker 服务端镜像（x86_64） | 0.1.15 | `ghcr.io/magicindex/litemind:0.1.15`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
 
@@ -17,7 +17,7 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 
 Windows 客户端：
 
 ```text
-BF9201D081F1F08178557486FCAC8C94A89EB4D7AD932BDDF1AD537E8323610C
+D77194C4A516B11FF2E88F9198D01607F0E33DC66A08375212EE3F564FB3D21E
 ```
 
 飞牛 fnOS 安装包：
@@ -61,7 +61,7 @@ E53AEB729E8BBE38BD4D89B98E8299F8F0A8F66D2B58A8475C42B70EF445D2ED
 
 ### Windows 客户端
 
-1. 下载 `LiteMind.Client-2026.12.12.50-win-x64.exe`（单文件自包含）。
+1. 下载 `LiteMind.Client-2026.12.12.51-win-x64.exe`（单文件自包含）。
 2. 双击运行，无需单独安装 .NET 运行时。
 3. 仅在单机使用时可直接新建或选择本地项目；需要远程任务时，填写服务器地址并连接。
 

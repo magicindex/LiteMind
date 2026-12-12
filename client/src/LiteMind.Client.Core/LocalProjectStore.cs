@@ -97,6 +97,28 @@ public static class LocalProjectStore
         File.WriteAllText(FilePathOf(project.Id), JsonSerializer.Serialize(project, Options));
     }
 
+    /// <summary>删除所有「来自服务器」的本地副本（Uploaded=true）。这些项目只在运行期缓存，
+    /// 下次连接服务器时重新拉取，因此启动时清掉上次运行落盘的副本。</summary>
+    public static int PurgeSynced()
+    {
+        var removed = 0;
+        try
+        {
+            foreach (var project in List().Where(p => p.Uploaded))
+            {
+                if (Delete(project.Id))
+                {
+                    removed++;
+                }
+            }
+        }
+        catch
+        {
+            // 清理失败不影响启动，下次再清。
+        }
+        return removed;
+    }
+
     /// <summary>删除本地项目文件。返回是否实际删除。</summary>
     public static bool Delete(string id)
     {
