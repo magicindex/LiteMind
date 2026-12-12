@@ -250,3 +250,97 @@ public sealed class PasswordPromptWindow : Window
 
     private void Accept() => Close(_box.Text ?? "");
 }
+
+/// <summary>多选项弹窗：返回所点按钮的下标（从 0 开始）；取消或直接关闭返回 -1。</summary>
+public sealed class ChoiceWindow : Window
+{
+    public ChoiceWindow(string title, string message, IReadOnlyList<string> options)
+    {
+        Title = title;
+        Icon = AppIcons.Window;
+        Width = 460;
+        SizeToContent = SizeToContent.Height;
+        CanResize = false;
+        ShowInTaskbar = false;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Background = new SolidColorBrush(Color.Parse("#F3F6F4"));
+
+        var heading = new TextBlock
+        {
+            Text = title,
+            FontSize = 17,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = new SolidColorBrush(Color.Parse("#14201A"))
+        };
+        var body = new TextBlock
+        {
+            Text = message,
+            FontSize = 13,
+            Margin = new Thickness(0, 10, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new SolidColorBrush(Color.Parse("#4B5B52"))
+        };
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 18, 0, 0)
+        };
+        var cancel = new Button { Content = "取消", Classes = { "btn", "btn-ghost" } };
+        cancel.Click += (_, _) => Close(-1);
+        buttons.Children.Add(cancel);
+        for (var i = 0; i < options.Count; i++)
+        {
+            var index = i;
+            var button = new Button
+            {
+                Content = options[i],
+                Classes = { "btn", i == 0 ? "btn-primary" : "btn-ghost" }
+            };
+            button.Click += (_, _) => Close(index);
+            buttons.Children.Add(button);
+        }
+
+        var panel = new StackPanel();
+        panel.Children.Add(heading);
+        panel.Children.Add(body);
+        panel.Children.Add(buttons);
+        Content = new Border { Padding = new Thickness(22), Child = panel };
+
+        // SizeToContent 下 CenterOwner 会按布局前尺寸定位，显示后按实测尺寸重新居中（同 ConfirmWindow）。
+        var opened = false;
+        var centered = false;
+        void CenterOnOwner()
+        {
+            if (centered || Owner is not { } owner)
+            {
+                return;
+            }
+            var size = Bounds.Size;
+            if (size.Width <= 1 || size.Height <= 1)
+            {
+                return;
+            }
+            var scale = owner.RenderScaling;
+            var origin = owner.PointToScreen(new Point(0, 0));
+            var x = origin.X + (int)((owner.Bounds.Width - size.Width) * scale / 2);
+            var y = origin.Y + (int)((owner.Bounds.Height - size.Height) * scale / 2);
+            Position = new PixelPoint(Math.Max(0, x), Math.Max(0, y));
+            centered = true;
+        }
+        Opened += (_, _) =>
+        {
+            opened = true;
+            CenterOnOwner();
+        };
+        SizeChanged += (_, _) =>
+        {
+            if (opened)
+            {
+                CenterOnOwner();
+            }
+        };
+    }
+}

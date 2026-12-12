@@ -30,6 +30,8 @@ public partial class MainWindow : Window
     private ServerClient? _server;
     private ExecutionReporter? _executionReporter;
     private List<ProjectDoc> _projects = new();
+    /// <summary>与 _projects 平行：true 表示该行是尚未上传服务器的本地项目（列表显示 LOCAL 标志）。</summary>
+    private List<bool> _projectLocalOnly = new();
     private List<StepDoc> _lastRecording = new();
     private CancellationTokenSource? _runCts;
     private System.Threading.Timer? _heartbeatTimer;
@@ -357,7 +359,8 @@ public partial class MainWindow : Window
             AppendLog($"已连接 {_settings.ServerUrl}，终端 ID {result.ClientId}");
             StartHeartbeat();
             StartAssignmentPolling();
-            await RefreshProjectsAsync();
+            // 联网后先同步服务器项目到本地库，再询问是否有本地项目需要上传。
+            await SyncProjectsAsync();
         }
         catch (Exception ex)
         {
@@ -397,9 +400,8 @@ public partial class MainWindow : Window
         try
         {
             _projects = LocalProjectStore.List();
-            ProjectsList.ItemsSource = _projects
-                .Select(project => $"{project.Name}（{project.Steps.Count} 节点）")
-                .ToList();
+            _projectLocalOnly = Enumerable.Repeat(false, _projects.Count).ToList();
+            ShowProjects();
             AppendLog($"已加载 {_projects.Count} 个本地项目（{LocalProjectStore.FolderPath}）");
         }
         catch (Exception ex)
@@ -407,6 +409,19 @@ public partial class MainWindow : Window
             AppendLog("加载本地项目失败：" + ex.Message);
         }
     }
+
+    /// <summary>按 _projects 与 _projectLocalOnly 生成列表显示文本；本地未上传项目带 LOCAL 标志。</summary>
+    private void ShowProjects()
+    {
+        ProjectsList.ItemsSource = _projects
+            .Select((project, i) => IsLocalRow(i)
+                ? $"〔LOCAL〕{project.Name}（{project.Steps.Count} 节点）"
+                : $"{project.Name}（{project.Steps.Count} 节点）")
+            .ToList();
+    }
+
+    /// <summary>该行是否是仅存在于本地（未上传服务器）的项目。</summary>
+    private bool IsLocalRow(int index) => index >= 0 && index < _projectLocalOnly.Count && _projectLocalOnly[index];
 
     /// <summary>刷新主界面只读的服务器地址显示：http://ip:端口@用户名。</summary>
     private void UpdateServerDisplay()
@@ -573,18 +588,187 @@ public partial class MainWindow : Window
         }
         try
         {
-            _projects = (await _server.GetProjectsAsync(CancellationToken.None))
+            var serverProjects = (await _server.GetProjectsAsync(CancellationToken.None))
                 .OrderByDescending(project => project.UpdatedAt)
                 .ToList();
-            ProjectsList.ItemsSource = _projects
-                .Select(project => $"{project.Name}（{project.Steps.Count} 节点）")
+            // 服务器项目在前，未上传的本地项目追加在后面并标 LOCAL，方便手动上传。
+            var serverNames = new HashSet<string>(serverProjects.Select(p => p.Name), StringComparer.Ordinal);
+            var pending = LocalProjectStore.List()
+                .Where(p => !p.Uploaded && !serverNames.Contains(p.Name))
+                .OrderByDescending(p => p.UpdatedAt)
                 .ToList();
-            AppendLog($"已加载 {_projects.Count} 个项目");
+            _projects = serverProjects.Concat(pending).ToList();
+            _projectLocalOnly = Enumerable.Repeat(false, serverProjects.Count)
+                .Concat(Enumerable.Repeat(true, pending.Count))
+                .ToList();
+            ShowProjects();
+            AppendLog(pending.Count > 0
+                ? $"已加载 {serverProjects.Count} 个服务器项目，另有 {pending.Count} 个本地项目未上传（标 LOCAL）"
+                : $"已加载 {serverProjects.Count} 个项目");
         }
         catch (Exception ex)
         {
             AppendLog("刷新项目失败：" + ex.Message);
         }
+    }
+
+    /// <summary>按当前连接状态重新加载项目列表：离线读本地库，在线读服务器并附上未上传的本地项目。</summary>
+    private async Task ReloadProjectsAsync()
+    {
+        if (_server == null)
+        {
+            LoadLocalProjects();
+        }
+        else
+        {
+            await RefreshProjectsAsync();
+        }
+    }
+
+    /// <summary>联网后的项目同步：
+    /// 1) 把服务器项目写入本地库（断网后仍能使用最新版本）；
+    /// 2) 发现未上传的本地项目时先询问，确认后再逐个上传，重名由用户选择处理方式。</summary>
+    private async Task SyncProjectsAsync()
+    {
+        var server = _server;
+        if (server == null)
+        {
+            return;
+        }
+        try
+        {
+            var serverProjects = (await server.GetProjectsAsync(CancellationToken.None)).ToList();
+            await SyncServerProjectsToLocalAsync(server, serverProjects);
+
+            var pending = LocalProjectStore.List()
+                .Where(p => !p.Uploaded)
+                .OrderByDescending(p => p.UpdatedAt)
+                .ToList();
+            if (pending.Count > 0)
+            {
+                var choice = await new ChoiceWindow(
+                    "发现本地项目",
+                    $"本地有 {pending.Count} 个尚未上传到服务器的项目：\n{string.Join("、", pending.Select(p => p.Name))}\n\n是否上传到服务器？",
+                    new[] { "上传到服务器", "暂不上传" }).ShowDialog<int>(this);
+                if (choice == 0)
+                {
+                    foreach (var local in pending)
+                    {
+                        await PromptUploadLocalAsync(server, local, serverProjects);
+                    }
+                }
+                else
+                {
+                    AppendLog($"已发现 {pending.Count} 个未上传的本地项目（列表标 LOCAL），本次未上传。");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog("项目同步失败：" + ex.Message);
+        }
+        finally
+        {
+            await RefreshProjectsAsync();
+        }
+    }
+
+    /// <summary>把服务器项目落地到本地库：本地没有就新增，服务器版本更新就覆盖；保留服务器时间戳。</summary>
+    private static async Task SyncServerProjectsToLocalAsync(ServerClient server, List<ProjectDoc> serverProjects)
+    {
+        var locals = LocalProjectStore.List();
+        foreach (var serverProject in serverProjects)
+        {
+            var existing = locals.FirstOrDefault(l => l.ServerId == serverProject.Id || l.Id == serverProject.Id);
+            if (existing != null && existing.UpdatedAt >= serverProject.UpdatedAt)
+            {
+                // 本地副本已是最新：只补标同步信息。
+                if (!existing.Uploaded)
+                {
+                    existing.Uploaded = true;
+                    existing.ServerId ??= serverProject.Id;
+                    LocalProjectStore.Save(existing, touchTimestamp: false);
+                }
+                continue;
+            }
+            var steps = serverProject.Steps;
+            if (steps.Count == 0)
+            {
+                // 列表接口可能不含卡片，取完整项目再落地。
+                steps = (await server.GetProjectAsync(serverProject.Id, CancellationToken.None)).Steps;
+            }
+            var copy = new ProjectDoc
+            {
+                Id = existing?.Id ?? serverProject.Id,
+                Name = serverProject.Name,
+                Steps = steps,
+                CreatedAt = serverProject.CreatedAt,
+                UpdatedAt = serverProject.UpdatedAt,
+                Uploaded = true,
+                ServerId = serverProject.Id
+            };
+            LocalProjectStore.Save(copy, touchTimestamp: false);
+        }
+    }
+
+    /// <summary>上传单个未同步的本地项目；重名时让用户选择重命名上传 / 覆盖服务器项目 / 跳过。</summary>
+    private async Task PromptUploadLocalAsync(ServerClient server, ProjectDoc local, List<ProjectDoc> serverProjects)
+    {
+        try
+        {
+            var name = local.Name;
+            var conflict = serverProjects.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.Ordinal));
+            if (conflict != null)
+            {
+                var action = await new ChoiceWindow(
+                    "项目重名",
+                    $"服务器已存在同名项目「{conflict.Name}」，本地项目「{local.Name}」如何处理？",
+                    new[] { "重命名后上传", "覆盖服务器项目", "跳过" }).ShowDialog<int>(this);
+                if (action == 0)
+                {
+                    var input = await new NamePromptWindow(
+                        local.Name + " 副本",
+                        "重命名后上传",
+                        "输入新的项目名称",
+                        "用新名称上传，服务器上的同名项目保持不变。").ShowDialog<string?>(this);
+                    if (string.IsNullOrWhiteSpace(input))
+                    {
+                        AppendLog($"已跳过本地项目「{local.Name}」。");
+                        return;
+                    }
+                    name = input.Trim();
+                    conflict = null;
+                }
+                else if (action == 1)
+                {
+                    await server.UpdateProjectAsync(conflict.Id, name, local.Steps, CancellationToken.None);
+                    MarkUploaded(local, conflict.Id);
+                    AppendLog($"本地项目「{local.Name}」已覆盖服务器同名项目。");
+                    return;
+                }
+                else
+                {
+                    AppendLog($"已跳过本地项目「{local.Name}」。");
+                    return;
+                }
+            }
+
+            var created = await server.UploadProjectAsync(name, local.Steps, CancellationToken.None);
+            MarkUploaded(local, created.Id);
+            serverProjects.Add(created);
+            AppendLog($"本地项目「{name}」已上传到服务器。");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"上传本地项目「{local.Name}」失败：{ex.Message}");
+        }
+    }
+
+    private static void MarkUploaded(ProjectDoc local, string serverId)
+    {
+        local.Uploaded = true;
+        local.ServerId = serverId;
+        LocalProjectStore.Save(local);
     }
 
     private void ToggleRecording()
@@ -1007,6 +1191,17 @@ public partial class MainWindow : Window
         {
             var project = await _server.UploadProjectAsync(name, _lastRecording, CancellationToken.None);
             ProjectNameBox.Text = name;
+            // 同步一份到本地库，断网后也能看到并执行这个项目。
+            LocalProjectStore.Save(new ProjectDoc
+            {
+                Id = project.Id,
+                Name = project.Name,
+                Steps = _lastRecording,
+                CreatedAt = project.CreatedAt,
+                UpdatedAt = project.UpdatedAt,
+                Uploaded = true,
+                ServerId = project.Id
+            }, touchTimestamp: false);
             AppendLog($"已保存项目「{project.Name}」，ID {project.Id}");
             await RefreshProjectsAsync();
         }
@@ -1026,8 +1221,8 @@ public partial class MainWindow : Window
         }
         var project = _projects[index];
 
-        // 单机模式：本地删除只需确认，无需服务器密码。
-        if (_server == null)
+        // 单机模式或仅本地的项目：本地删除只需确认，无需服务器密码。
+        if (_server == null || IsLocalRow(index))
         {
             var confirm = new ConfirmWindow(
                 "删除项目",
@@ -1041,7 +1236,7 @@ public partial class MainWindow : Window
             if (LocalProjectStore.Delete(project.Id))
             {
                 AppendLog($"已删除本地项目「{project.Name}」。");
-                LoadLocalProjects();
+                await ReloadProjectsAsync();
             }
             else
             {
@@ -1355,9 +1550,9 @@ public partial class MainWindow : Window
 
         try
         {
-            // 单机模式：从本地项目库读取；在线：从服务器读取（含完整步骤）。
+            // 单机模式或仅本地的项目：从本地项目库读取；在线项目：从服务器读取（含完整步骤）。
             ProjectDoc project;
-            if (_server == null)
+            if (_server == null || IsLocalRow(index))
             {
                 project = LocalProjectStore.Get(_projects[index].Id) ?? _projects[index];
             }
@@ -1401,9 +1596,9 @@ public partial class MainWindow : Window
 
         var menu = new ContextMenu { Placement = PlacementMode.Pointer };
         var rename = new MenuItem { Header = "重命名" };
-        rename.Click += (_, _) => RenameProject(project);
+        rename.Click += (_, _) => RenameProject(project, index);
         var duplicate = new MenuItem { Header = "复制项目" };
-        duplicate.Click += (_, _) => DuplicateProject(project);
+        duplicate.Click += (_, _) => DuplicateProject(project, index);
         var run = new MenuItem { Header = "执行选中项目" };
         run.Click += async (_, _) => await RunProjectByIndexAsync(index);
         menu.Items.Add(rename);
@@ -1421,7 +1616,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>复制项目：把当前项目的全部卡片复制成一个新项目，原项目保持不变。</summary>
-    private async void DuplicateProject(ProjectDoc project)
+    private async void DuplicateProject(ProjectDoc project, int index)
     {
         var dialog = new NamePromptWindow(
             project.Name + " 副本",
@@ -1435,7 +1630,7 @@ public partial class MainWindow : Window
         }
         try
         {
-            if (_server == null)
+            if (_server == null || IsLocalRow(index))
             {
                 var source = LocalProjectStore.Get(project.Id) ?? project;
                 var copy = new ProjectDoc
@@ -1447,8 +1642,8 @@ public partial class MainWindow : Window
                     UpdatedAt = DateTimeOffset.Now
                 };
                 LocalProjectStore.Save(copy);
-                LoadLocalProjects();
                 AppendLog($"本地项目「{project.Name}」已复制为「{name}」。");
+                await ReloadProjectsAsync();
                 return;
             }
             // 列表里的项目可能只有概要信息，先取完整卡片再复制。
@@ -1463,7 +1658,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void RenameProject(ProjectDoc project)
+    private async void RenameProject(ProjectDoc project, int index)
     {
         var dialog = new NamePromptWindow(
             project.Name,
@@ -1475,8 +1670,8 @@ public partial class MainWindow : Window
         {
             return;
         }
-        // 单机模式：直接改本地文件的名称并保存。
-        if (_server == null)
+        // 单机模式或 LOCAL 项目：直接改本地文件的名称并保存。
+        if (_server == null || IsLocalRow(index))
         {
             try
             {
@@ -1485,7 +1680,7 @@ public partial class MainWindow : Window
                 full.UpdatedAt = DateTimeOffset.Now;
                 LocalProjectStore.Save(full);
                 AppendLog($"本地项目已重命名为「{name}」。");
-                LoadLocalProjects();
+                await ReloadProjectsAsync();
             }
             catch (Exception ex)
             {
@@ -1515,6 +1710,16 @@ public partial class MainWindow : Window
         }
         try
         {
+            // LOCAL 项目还没在服务器上：直接按当前内容上传，成功后标为已同步。
+            var local = LocalProjectStore.Get(project.Id);
+            if (local != null && !local.Uploaded)
+            {
+                var created = await _server.UploadProjectAsync(local.Name, local.Steps, CancellationToken.None);
+                MarkUploaded(local, created.Id);
+                AppendLog($"本地项目「{local.Name}」已上传到服务器。");
+                await RefreshProjectsAsync();
+                return;
+            }
             var full = await _server.GetProjectAsync(project.Id, CancellationToken.None);
             await _server.UpdateProjectAsync(project.Id, project.Name, full.Steps, CancellationToken.None);
             AppendLog($"「{project.Name}」已保存到服务器。");
@@ -1536,11 +1741,12 @@ public partial class MainWindow : Window
         }
         try
         {
-            // 单机模式：从本地读取并把保存/重载回调指向本地项目库。
+            // 单机模式或 LOCAL 项目：从本地读取并把保存/重载回调指向本地项目库。
+            var localRow = _server == null || IsLocalRow(index);
             ProjectDoc project;
             Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null;
             Func<string, Task<ProjectDoc>>? reloadLocal = null;
-            if (_server == null)
+            if (localRow)
             {
                 project = LocalProjectStore.Get(_projects[index].Id) ?? _projects[index];
                 saveLocal = p =>
@@ -1552,10 +1758,10 @@ public partial class MainWindow : Window
             }
             else
             {
-                project = await _server.GetProjectAsync(_projects[index].Id, CancellationToken.None);
+                project = await _server!.GetProjectAsync(_projects[index].Id, CancellationToken.None);
             }
             // 积木流程页的执行（执行当前卡片 / 步进）归为调试执行日志，便于与手动、自动执行区分排查。
-            var window = new FlowWindow(project, _server, p => RunProjectAsync(p, 1, source: "debug"), AppendLog, _hooks, saveLocal, reloadLocal);
+            var window = new FlowWindow(project, localRow ? null : _server, p => RunProjectAsync(p, 1, source: "debug"), AppendLog, _hooks, saveLocal, reloadLocal);
             // 打开积木流程时，主窗口收起为右下角 mini 胶囊；积木窗口关闭后自动恢复。
             _miniByFlow = EnterMiniMode();
             window.Closed += (_, _) =>

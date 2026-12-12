@@ -9,6 +9,12 @@ public sealed class ProjectDoc
     public List<StepDoc> Steps { get; set; } = new();
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+
+    /// <summary>仅本地项目库使用：是否已同步到服务器（服务器下发的项目恒为 true）。</summary>
+    public bool Uploaded { get; set; }
+
+    /// <summary>仅本地项目库使用：对应的服务器项目 Id。</summary>
+    public string? ServerId { get; set; }
 }
 
 /// <summary>服务器下发的远程任务，需要客户端确认后执行。</summary>

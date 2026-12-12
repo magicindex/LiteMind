@@ -76,8 +76,9 @@ public static class LocalProjectStore
         }
     }
 
-    /// <summary>保存（新增或覆盖）一个本地项目，自动写入/更新 Id 与时间戳。</summary>
-    public static void Save(ProjectDoc project)
+    /// <summary>保存（新增或覆盖）一个本地项目，自动写入/更新 Id 与时间戳。
+    /// touchTimestamp=false 用于从服务器同步：保留服务器的更新时间，避免覆盖比较失效。</summary>
+    public static void Save(ProjectDoc project, bool touchTimestamp = true)
     {
         if (string.IsNullOrWhiteSpace(project.Id))
         {
@@ -88,7 +89,10 @@ public static class LocalProjectStore
         {
             project.CreatedAt = now;
         }
-        project.UpdatedAt = now;
+        if (touchTimestamp)
+        {
+            project.UpdatedAt = now;
+        }
         Directory.CreateDirectory(FolderPath);
         File.WriteAllText(FilePathOf(project.Id), JsonSerializer.Serialize(project, Options));
     }
