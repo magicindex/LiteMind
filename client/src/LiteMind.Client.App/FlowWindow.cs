@@ -1466,7 +1466,7 @@ public sealed class FlowWindow : Window
         TextBox? valueBox = null;
         valueBox = MakeCommitBox(FormatSeconds(initialMs), text =>
         {
-            var ms = Math.Max(0, ParseSeconds(text));
+            var ms = Math.Clamp(ParseSeconds(text), 0, MaxDelayMs);
             apply(ms);
             valueBox!.Text = FormatSeconds(ms);
             SetStatus(statusText);
@@ -1503,7 +1503,7 @@ public sealed class FlowWindow : Window
             };
             button.Click += (_, _) =>
             {
-                var next = Math.Max(0, ParseSeconds(valueBox!.Text) + delta);
+                var next = Math.Clamp(ParseSeconds(valueBox!.Text) + delta, 0, MaxDelayMs);
                 apply(next);
                 valueBox.Text = FormatSeconds(next);
                 SetStatus(statusText);
@@ -1512,8 +1512,8 @@ public sealed class FlowWindow : Window
         }
 
         var stepper = new StackPanel { Orientation = Orientation.Vertical };
-        stepper.Children.Add(StepButton("＋", 500));
-        stepper.Children.Add(StepButton("−", -500));
+        stepper.Children.Add(StepButton("＋", DelayStepMs));
+        stepper.Children.Add(StepButton("−", -DelayStepMs));
 
         var stepperBox = new Border
         {
@@ -1822,6 +1822,12 @@ public sealed class FlowWindow : Window
     }
 
     /// <summary>按动作类型创建一张带合理默认值的空卡片，坐标默认为当前鼠标位置。</summary>
+    /// <summary>延时执行 / 延时跳转的取值范围：0 ~ 60 秒，微调步长 0.5 秒。</summary>
+    private const int MaxDelayMs = 60000;
+    /// <summary>新建卡片的「延时执行」默认 1 秒；「延时跳转」默认 0 秒。</summary>
+    private const int DefaultDelayMs = 1000;
+    private const int DelayStepMs = 500;
+
     private static StepDoc CreateStep(string type)
     {
         var (cx, cy) = CurrentCursor();
@@ -1832,7 +1838,7 @@ public sealed class FlowWindow : Window
             Id = id,
             Type = type,
             Enabled = true,
-            Timing = new TimingDoc(),
+            Timing = new TimingDoc { DelayMs = DefaultDelayMs, AfterMs = 0 },
             Params = new Dictionary<string, JsonElement>()
         };
         switch (type)
@@ -2087,16 +2093,16 @@ public sealed class FlowWindow : Window
     private static void SetDelayMs(StepDoc step, int ms)
     {
         step.Timing ??= new TimingDoc();
-        step.Timing.DelayMs = Math.Max(0, ms);
+        step.Timing.DelayMs = Math.Clamp(ms, 0, MaxDelayMs);
     }
 
     /// <summary>延时跳转：本卡执行完成后、执行下一张之前的等待时间（复用 Timing.AfterMs）。</summary>
-    private static int AfterMs(StepDoc step) => Math.Max(0, step.Timing?.AfterMs ?? 0);
+    private static int AfterMs(StepDoc step) => Math.Clamp(step.Timing?.AfterMs ?? 0, 0, MaxDelayMs);
 
     private static void SetAfterMs(StepDoc step, int ms)
     {
         step.Timing ??= new TimingDoc();
-        step.Timing.AfterMs = Math.Max(0, ms);
+        step.Timing.AfterMs = Math.Clamp(ms, 0, MaxDelayMs);
     }
 
     private static int ParseSeconds(string? text)
