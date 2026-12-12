@@ -27,9 +27,6 @@ public sealed class FlowWindow : Window
     private readonly Action<string> _log;
     private readonly WindowsInputService? _hooks;
     private readonly TextBlock _titleText;
-    /// <summary>步骤间隔（秒）：卡片执行完成后等待该时间再跳到下一张 / 执行下一张。</summary>
-    private double _stepIntervalSeconds;
-    private readonly Action<double>? _stepIntervalChanged;
     private readonly StackPanel _blocks = new();
     /// <summary>当前渲染出的卡片控件，按节点顺序排列，用于步进跳转时滚动到目标卡片。</summary>
     private readonly List<Control> _cards = new();
@@ -48,7 +45,7 @@ public sealed class FlowWindow : Window
     /// <summary>卡片拖动排序的数据格式，值为卡片当前下标。</summary>
     private const string StepMoveFormat = "litemind/step-move";
 
-    public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, WindowsInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<Task<ProjectDoc>>? reloadLocal = null, double stepIntervalSeconds = 0.5, Action<double>? stepIntervalChanged = null)
+    public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, WindowsInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<Task<ProjectDoc>>? reloadLocal = null)
     {
         _project = project;
         _server = server;
@@ -57,8 +54,6 @@ public sealed class FlowWindow : Window
         _runOnce = runOnce;
         _log = log;
         _hooks = hooks;
-        _stepIntervalSeconds = Math.Clamp(stepIntervalSeconds, 0, 60);
-        _stepIntervalChanged = stepIntervalChanged;
 
         Title = "积木流程 · " + project.Name;
         Icon = AppIcons.Window;
@@ -249,63 +244,6 @@ public sealed class FlowWindow : Window
         var batchApply = MakeIconButton("M5,12 L10,17 L19,7", "把延时应用到全部节点", "#14201A");
         batchApply.Click += (_, _) => ApplyDelayToAll(batchDelayBox);
 
-        // 步骤间隔：每张卡片执行完成后先等这段时间，再执行/跳到下一张，
-        // 避免目标程序（比如点击后弹出的窗口）还没响应，鼠标就已经移到下一个坐标。
-        var intervalLabel = new TextBlock
-        {
-            Text = "步骤间隔",
-            FontSize = 12,
-            Foreground = new SolidColorBrush(Color.Parse("#66756D")),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 0)
-        };
-        var intervalBox = new TextBox
-        {
-            Width = 64,
-            Height = 32,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Text = _stepIntervalSeconds.ToString("0.#", CultureInfo.InvariantCulture)
-        };
-        ToolTip.SetTip(intervalBox, "每张卡片执行完成后等待多久，再执行下一张卡片（用来等目标程序的弹窗出现）");
-        intervalBox.TextChanged += (_, _) =>
-        {
-            if (!double.TryParse((intervalBox.Text ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
-            {
-                return;
-            }
-            _stepIntervalSeconds = Math.Clamp(seconds, 0, 60);
-        };
-        intervalBox.LostFocus += (_, _) =>
-        {
-            _stepIntervalChanged?.Invoke(_stepIntervalSeconds);
-            SetStatus($"步骤间隔已设为 {_stepIntervalSeconds:0.#} 秒，下一张卡片会在当前卡片完成后等待该时间。");
-        };
-        var intervalUnit = new TextBlock
-        {
-            Text = "秒",
-            FontSize = 12,
-            Foreground = new SolidColorBrush(Color.Parse("#66756D")),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(6, 0, 0, 0)
-        };
-        var intervalRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Margin = new Thickness(0, 8, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        intervalRow.Children.Add(intervalLabel);
-        intervalRow.Children.Add(intervalBox);
-        intervalRow.Children.Add(intervalUnit);
-        intervalRow.Children.Add(new TextBlock
-        {
-            Text = "（卡片执行完成后等待该时间，再跳到下一张）",
-            FontSize = 11,
-            Foreground = new SolidColorBrush(Color.Parse("#9AA6A0")),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(8, 0, 0, 0)
-        });
-
         var separator = new Border
         {
             Width = 1,
@@ -372,7 +310,6 @@ public sealed class FlowWindow : Window
 
         var bottom = new StackPanel();
         bottom.Children.Add(row);
-        bottom.Children.Add(intervalRow);
         bottom.Children.Add(_status);
 
         var root = new Grid
@@ -1006,12 +943,6 @@ public sealed class FlowWindow : Window
         try
         {
             await RunSingleAsync(single);
-            // 先等「步骤间隔」再跳到下一张：给目标程序留出响应时间（例如点击后弹出的窗口）。
-            var waitMs = (int)Math.Round(_stepIntervalSeconds * 1000);
-            if (waitMs > 0)
-            {
-                await Task.Delay(waitMs);
-            }
             // 执行成功后跳到下一张启用的卡片，便于继续验证或随时修正。
             var next = NextEnabledIndex(executedIndex + 1);
             if (next != null)
@@ -1493,9 +1424,12 @@ public sealed class FlowWindow : Window
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
             Margin = new Thickness(0, 2, 0, 0)
         };
+        var left = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var delay = BuildDelayRow(step, summary);
-        delay.Margin = new Thickness(0);
-        grid.Children.Add(delay);
+        delay.Margin = new Thickness(0, 0, 10, 0);
+        left.Children.Add(delay);
+        left.Children.Add(BuildAfterDelayRow(step));
+        grid.Children.Add(left);
         var actions = BuildActions(step, index);
         Grid.SetColumn(actions, 1);
         actions.VerticalAlignment = VerticalAlignment.Center;
@@ -1504,24 +1438,38 @@ public sealed class FlowWindow : Window
         return grid;
     }
 
-    private Control BuildDelayRow(StepDoc step, TextBlock summary)
+    private Control BuildDelayRow(StepDoc step, TextBlock summary) => BuildTimeRow(
+        "延时执行",
+        DelayMs(step),
+        "延时执行已修改，点击保存后生效。",
+        ms =>
+        {
+            SetDelayMs(step, ms);
+            summary.Text = Summary(step);
+        });
+
+    /// <summary>延时跳转：本卡执行完成后等待该时间再执行下一张（默认 0 秒，立即继续）。</summary>
+    private Control BuildAfterDelayRow(StepDoc step) => BuildTimeRow(
+        "延时跳转",
+        AfterMs(step),
+        "延时跳转已修改：本卡执行完成后等待该时间再执行下一张，点击保存后生效。",
+        ms => SetAfterMs(step, ms));
+
+    /// <summary>时间输入行：标签 + 秒数输入框 + 秒 + 上下微调按钮，供延时执行 / 延时跳转复用。</summary>
+    private Control BuildTimeRow(string title, int initialMs, string statusText, Action<int> apply)
     {
         var muted = new SolidColorBrush(Color.Parse("#66756D"));
         var line = new SolidColorBrush(Color.Parse("#E3E9E5"));
-        var label = InlineLabel("延时执行");
+        var label = InlineLabel(title);
         label.Margin = new Thickness(0, 0, 5, 0);
 
         TextBox? valueBox = null;
-        valueBox = MakeCommitBox(FormatSeconds(DelayMs(step)), text =>
+        valueBox = MakeCommitBox(FormatSeconds(initialMs), text =>
         {
             var ms = Math.Max(0, ParseSeconds(text));
-            if (ms != DelayMs(step))
-            {
-                SetDelayMs(step, ms);
-                summary.Text = Summary(step);
-                SetStatus("延时执行已修改，点击保存后生效。");
-            }
-            valueBox!.Text = FormatSeconds(DelayMs(step));
+            apply(ms);
+            valueBox!.Text = FormatSeconds(ms);
+            SetStatus(statusText);
         }, 40);
         valueBox.BorderThickness = new Thickness(0);
         valueBox.Background = Brushes.Transparent;
@@ -1555,10 +1503,10 @@ public sealed class FlowWindow : Window
             };
             button.Click += (_, _) =>
             {
-                SetDelayMs(step, DelayMs(step) + delta);
-                valueBox!.Text = FormatSeconds(DelayMs(step));
-                summary.Text = Summary(step);
-                SetStatus("延时执行已修改，点击保存后生效。");
+                var next = Math.Max(0, ParseSeconds(valueBox!.Text) + delta);
+                apply(next);
+                valueBox.Text = FormatSeconds(next);
+                SetStatus(statusText);
             };
             return button;
         }
@@ -2140,6 +2088,15 @@ public sealed class FlowWindow : Window
     {
         step.Timing ??= new TimingDoc();
         step.Timing.DelayMs = Math.Max(0, ms);
+    }
+
+    /// <summary>延时跳转：本卡执行完成后、执行下一张之前的等待时间（复用 Timing.AfterMs）。</summary>
+    private static int AfterMs(StepDoc step) => Math.Max(0, step.Timing?.AfterMs ?? 0);
+
+    private static void SetAfterMs(StepDoc step, int ms)
+    {
+        step.Timing ??= new TimingDoc();
+        step.Timing.AfterMs = Math.Max(0, ms);
     }
 
     private static int ParseSeconds(string? text)
