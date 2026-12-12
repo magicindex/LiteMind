@@ -56,6 +56,11 @@ public partial class MainWindow : Window
     /// <summary>当前执行到的卡片序号（从 1 开始），显示在 mini 右侧圆环里，便于快速定位出错卡片。</summary>
     private int _currentStepIndex;
     private string _lastLogLine = "";
+    /// <summary>日志框只保留最近 300 行：执行命令的日志会持续累积，不设上限会一直涨内存。</summary>
+    private const int MaxLogLines = 300;
+    private readonly Queue<string> _logLines = new();
+    private readonly Queue<string> _pendingLogLines = new();
+    private DispatcherTimer? _logFlushTimer;
     private string? _activeAssignmentId;
     private TrayIcon? _tray;
     private bool _exiting;
@@ -1940,7 +1945,8 @@ public partial class MainWindow : Window
 
     private void AppendLog(string message)
     {
-        _lastLogLine = message; // 随心跳上报，管理端项目卡片实时显示最新日志
+        // 心跳只带最近一行日志，过长的参数串截断，避免反复上报撑大内存与请求体。
+        _lastLogLine = message.Length > 500 ? message[..500] : message;
         _executionReporter?.Log(message);
         AppendLocalLog(message);
     }
@@ -1952,9 +1958,42 @@ public partial class MainWindow : Window
             Dispatcher.UIThread.Post(() => AppendLocalLog(message));
             return;
         }
-        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
-        LogBox.Text = string.IsNullOrEmpty(LogBox.Text) ? line : LogBox.Text + Environment.NewLine + line;
-        LogBox.CaretIndex = LogBox.Text?.Length ?? 0;
+        if (message.Length > 800)
+        {
+            message = message[..800] + "…";
+        }
+        _pendingLogLines.Enqueue($"[{DateTime.Now:HH:mm:ss}] {message}");
+        // 高频日志按 200ms 批量刷新，避免每行都重建整段文本（长循环执行时内存与 CPU 双涨）。
+        if (_logFlushTimer == null)
+        {
+            _logFlushTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            _logFlushTimer.Tick += (_, _) => FlushLog();
+        }
+        if (!_logFlushTimer.IsEnabled)
+        {
+            _logFlushTimer.Start();
+        }
+    }
+
+    /// <summary>把待显示日志并入滚动窗口（只保留最近 300 行），一次性写入日志框。</summary>
+    private void FlushLog()
+    {
+        if (_pendingLogLines.Count == 0)
+        {
+            _logFlushTimer?.Stop();
+            return;
+        }
+        while (_pendingLogLines.Count > 0)
+        {
+            _logLines.Enqueue(_pendingLogLines.Dequeue());
+        }
+        while (_logLines.Count > MaxLogLines)
+        {
+            _logLines.Dequeue();
+        }
+        var text = string.Join(Environment.NewLine, _logLines);
+        LogBox.Text = text;
+        LogBox.CaretIndex = text.Length;
     }
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)

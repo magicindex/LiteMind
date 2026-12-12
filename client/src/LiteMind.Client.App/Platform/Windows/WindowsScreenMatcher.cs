@@ -20,6 +20,10 @@ public sealed class WindowsScreenMatcher : IScreenMatcher
     /// <summary>MAE 接受阈值（灰度级差/像素）。</summary>
     private const double AcceptMAE = 45.0;
 
+    /// <summary>找图用的灰度区与积分图缓冲区，按高水位复用，避免每次找图分配数 MB 临时数组。</summary>
+    private byte[] _grayBuffer = System.Array.Empty<byte>();
+    private long[] _integralBuffer = System.Array.Empty<long>();
+
     /// <summary>
     /// 候选区域梯度能量 / 模板梯度能量 的最低比值。
     /// 纯色区域≈0；结构相近的按钮≈0.8~1.2。取 0.45 兼顾容错与剔除假阳性。
@@ -48,18 +52,28 @@ public sealed class WindowsScreenMatcher : IScreenMatcher
         var areaWidth = tw + radius * 2;
         var areaHeight = th + radius * 2;
 
-        var area = ScreenCapture.CaptureGray(areaLeft, areaTop, areaWidth, areaHeight);
-        if (area == null || area.Length < areaWidth * areaHeight)
+        var need = areaWidth * areaHeight;
+        if (_grayBuffer.Length < need)
+        {
+            _grayBuffer = new byte[need];
+        }
+        if (!ScreenCapture.CaptureGray(areaLeft, areaTop, areaWidth, areaHeight, _grayBuffer))
         {
             return null;
         }
 
-        return Search(area, areaWidth, areaHeight, areaLeft, areaTop, tw, th, template, templateEdge);
+        var integralLength = (areaWidth + 1) * (areaHeight + 1);
+        if (_integralBuffer.Length < integralLength)
+        {
+            _integralBuffer = new long[integralLength];
+        }
+
+        return Search(_grayBuffer, areaWidth, areaHeight, areaLeft, areaTop, tw, th, template, templateEdge, _integralBuffer);
     }
 
     private static MatchResult? Search(byte[] area, int areaWidth, int areaHeight,
                                         int areaLeft, int areaTop,
-                                        int tw, int th, byte[] tpl, double templateEdge)
+                                        int tw, int th, byte[] tpl, double templateEdge, long[] integral)
     {
         var maxX = areaWidth - tw;
         var maxY = areaHeight - th;
@@ -72,7 +86,7 @@ public sealed class WindowsScreenMatcher : IScreenMatcher
         var minEdge = templateEdge * MinEdgeRatio;
 
         // 一次性构建区域梯度能量积分图，之后任意候选矩形的边缘能量都是 O(1)。
-        var integral = BuildGradientIntegral(area, areaWidth, areaHeight);
+        FillGradientIntegral(area, areaWidth, areaHeight, integral);
         var stride = areaWidth + 1;
 
         // 搜索窗口中心（= 录制坐标在区域内的位置），用于给远处候选加距离惩罚。
@@ -166,12 +180,17 @@ public sealed class WindowsScreenMatcher : IScreenMatcher
 
     /// <summary>
     /// 区域梯度能量积分图：I[(y+1)*stride + (x+1)] = sum_{j<=y,i<=x} |dx|+|dy|。
-    /// 之后任意矩形 [x0,x1)×[y0,y1) 的边缘能量 O(1) 求得。
+    /// 之后任意矩形 [x0,x1)×[y0,y1) 的边缘能量 O(1) 求得。缓冲区由调用方复用，长度需 ≥ (w+1)*(h+1)。
     /// </summary>
-    private static long[] BuildGradientIntegral(byte[] px, int w, int h)
+    private static void FillGradientIntegral(byte[] px, int w, int h, long[] integral)
     {
         var stride = w + 1;
-        var integral = new long[(w + 1) * (h + 1)];
+        // 复用缓冲区时第 0 行、第 0 列必须清零，否则会带上一次找图的历史值。
+        System.Array.Clear(integral, 0, stride);
+        for (var y = 1; y <= h; y++)
+        {
+            integral[y * stride] = 0;
+        }
         for (var y = 0; y < h; y++)
         {
             long rowSum = 0;
@@ -191,7 +210,6 @@ public sealed class WindowsScreenMatcher : IScreenMatcher
                 integral[(y + 1) * stride + (x + 1)] = integral[y * stride + (x + 1)] + rowSum;
             }
         }
-        return integral;
     }
 
     private static long RectEdgeSum(long[] integral, int stride, int x0, int y0, int x1, int y1)

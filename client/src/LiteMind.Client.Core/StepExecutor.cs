@@ -12,6 +12,8 @@ public sealed class StepExecutor
     private readonly Action<StepDoc>? _onStep;
     private readonly IScreenMatcher? _matcher;
     private readonly bool _findImagePositioning;
+    /// <summary>参考图解码缓存：循环执行时同一步骤的 base64 只解码一次，避免反复分配模板数组。</summary>
+    private readonly Dictionary<string, byte[]> _templateCache = new();
 
     public StepExecutor(
         IInputBackend input,
@@ -339,7 +341,12 @@ public sealed class StepExecutor
         }
         try
         {
-            var template = Convert.FromBase64String(templateBase64);
+            var cacheKey = step.Id + "|" + templateWidth + "x" + templateHeight;
+            if (!_templateCache.TryGetValue(cacheKey, out var template))
+            {
+                template = Convert.FromBase64String(templateBase64);
+                _templateCache[cacheKey] = template;
+            }
             // 半径 300：实测弹窗位移常超过 150（旧日志里校正距离正好卡在 ±150 边界，
             // 说明真实按钮被搜索窗口裁掉了）；固定尺度下用积分图做边缘门控，扩大半径开销可控。
             const int searchRadius = 300;
