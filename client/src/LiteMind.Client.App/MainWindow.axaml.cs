@@ -215,8 +215,12 @@ public partial class MainWindow : Window
         }
         if (_settings.WindowLeft is { } left && _settings.WindowTop is { } top)
         {
-            Position = new PixelPoint(left, top);
-            return;
+            var saved = new PixelPoint(left, top);
+            if (IsPositionOnScreen(saved))
+            {
+                Position = saved;
+                return;
+            }
         }
         if (Screens.Primary is { } screen)
         {
@@ -1240,9 +1244,14 @@ public partial class MainWindow : Window
                 AppendLog,
                 step =>
                 {
-                    _currentStepName = string.IsNullOrWhiteSpace(step.Name) ? step.Type : step.Name;
-                    _currentStepIndex = project.Steps.IndexOf(step) + 1;
-                    Dispatcher.UIThread.Post(UpdateExecutionMiniText);
+                    var name = string.IsNullOrWhiteSpace(step.Name) ? step.Type : step.Name;
+                    // 序号在 UI 线程上算，避免执行线程与界面同时访问卡片列表。
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        _currentStepName = name;
+                        _currentStepIndex = project.Steps.IndexOf(step) + 1;
+                        UpdateExecutionMiniText();
+                    });
                 },
                 matcher: _matcher,
                 findImagePositioning: _settings.FindImagePositioning);
@@ -1484,7 +1493,7 @@ public partial class MainWindow : Window
             // 单机模式：从本地读取并把保存/重载回调指向本地项目库。
             ProjectDoc project;
             Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null;
-            Func<Task<ProjectDoc>>? reloadLocal = null;
+            Func<string, Task<ProjectDoc>>? reloadLocal = null;
             if (_server == null)
             {
                 project = LocalProjectStore.Get(_projects[index].Id) ?? _projects[index];
@@ -1493,7 +1502,7 @@ public partial class MainWindow : Window
                     LocalProjectStore.Save(p);
                     return Task.FromResult(p);
                 };
-                reloadLocal = () => Task.FromResult(LocalProjectStore.Get(project.Id) ?? project);
+                reloadLocal = id => Task.FromResult(LocalProjectStore.Get(id) ?? project);
             }
             else
             {

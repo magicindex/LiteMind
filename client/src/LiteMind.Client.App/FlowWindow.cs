@@ -22,7 +22,7 @@ public sealed class FlowWindow : Window
 {
     private readonly ServerClient? _server;
     private readonly Func<ProjectDoc, Task<ProjectDoc>>? _saveLocal;
-    private readonly Func<Task<ProjectDoc>>? _reloadLocal;
+    private readonly Func<string, Task<ProjectDoc>>? _reloadLocal;
     private readonly Func<ProjectDoc, Task> _runOnce;
     private readonly Action<string> _log;
     private readonly WindowsInputService? _hooks;
@@ -45,7 +45,7 @@ public sealed class FlowWindow : Window
     /// <summary>卡片拖动排序的数据格式，值为卡片当前下标。</summary>
     private const string StepMoveFormat = "litemind/step-move";
 
-    public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, WindowsInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<Task<ProjectDoc>>? reloadLocal = null)
+    public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, WindowsInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<string, Task<ProjectDoc>>? reloadLocal = null)
     {
         _project = project;
         _server = server;
@@ -1353,7 +1353,8 @@ public sealed class FlowWindow : Window
         {
             if (_reloadLocal != null)
             {
-                _project = await _reloadLocal();
+                // 按当前项目 Id 重读：另存为新任务后，刷新要作用于新任务而不是原任务。
+                _project = await _reloadLocal(_project.Id);
                 _selected = -1;
                 RenderBlocks();
                 SetStatus("已从本地项目库刷新。");
@@ -1415,7 +1416,6 @@ public sealed class FlowWindow : Window
         });
     }
 
-    /// <summary>延时执行：加减按钮内嵌在边框右侧、上下排列，与服务器端一致。</summary>
     /// <summary>卡片底行：左侧延时执行，右侧操作按钮（启用 → 找图 → 复制 → 删除 → 详情），与服务器端编辑器一致。</summary>
     private Control BuildBottomRow(StepDoc step, int index, TextBlock summary)
     {
