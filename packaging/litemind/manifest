@@ -1,6 +1,6 @@
 appname=cyberzero.litemind
-version=0.1.16
-changelog=新增版本检测：服务端定时对照 GitHub 发布，发现服务端或客户端新版本时在控制台顶部提示并写入系统日志；终端列表标记使用旧客户端的终端。
+version=0.1.17
+changelog=积木流程页新增右下角锁定开关（默认锁定，解锁后才能编辑），卡片按钮与边框颜色统一，延时控件压缩到两位数字宽度，标题说明精简。
 display_name=弱机智能 LiteMind
 desc=<b>弱机智能 LiteMind — 软件简介</b><br><br>LiteMind 是一套键鼠录制与自动回放工具，由飞牛 fnOS 服务端和 Windows 客户端组成。它把鼠标点击、拖动、键盘输入、文本粘贴、等待等操作录制为可视化「积木流程」，既能在本机单机回放，也能由飞牛服务端统一管理、下发到多台 Windows 客户端批量执行，适合重复性桌面操作的无人值守自动化。
 source=thirdparty

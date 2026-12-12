@@ -6,9 +6,9 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 
 
 | 组件 | 当前版本 | 安装包 |
 | --- | --- | --- |
-| Windows 客户端（x64，自包含单文件） | 2026.12.12.54 | [LiteMind.Client-2026.12.12.54-win-x64.exe](dist/LiteMind.Client-2026.12.12.54-win-x64.exe) |
-| 飞牛 fnOS 服务端（x86_64） | 0.1.16 | [cyberzero.litemind-0.1.16.fpk](dist/cyberzero.litemind-0.1.16.fpk) |
-| Docker 服务端镜像（x86_64） | 0.1.16 | `ghcr.io/magicindex/litemind:0.1.16`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
+| Windows 客户端（x64，自包含单文件） | 2026.12.12.55 | [LiteMind.Client-2026.12.12.55-win-x64.exe](dist/LiteMind.Client-2026.12.12.55-win-x64.exe) |
+| 飞牛 fnOS 服务端（x86_64） | 0.1.17 | [cyberzero.litemind-0.1.17.fpk](dist/cyberzero.litemind-0.1.17.fpk) |
+| Docker 服务端镜像（x86_64） | 0.1.17 | `ghcr.io/magicindex/litemind:0.1.17`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
 
 也可以访问仓库的 [Releases](https://github.com/magicindex/LiteMind/releases) 页面下载已发布版本。
 
@@ -17,13 +17,13 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 
 Windows 客户端：
 
 ```text
-DB5C2C47DBF2ACC969C6A7CEF6929C16C9C326E71A9A37B892059A75C1A1F816
+AB4CAEAF37366488009BD81B62C1F9E8BF8BBA0CB5DB0966EFF90C535018894C
 ```
 
 飞牛 fnOS 安装包：
 
 ```text
-4D20ECC6F77D3251EBAEBC8BAEF08F24E51188AD5B4CF3AE99C8E1308D25F4F4
+3F3A1C2D9CDA9D9E9B1AB63FEBB1E98D15A3A83836AAED26FC58D0E7CA057391
 ```
 
 ## 主要功能
@@ -62,7 +62,7 @@ DB5C2C47DBF2ACC969C6A7CEF6929C16C9C326E71A9A37B892059A75C1A1F816
 
 ### Windows 客户端
 
-1. 下载 `LiteMind.Client-2026.12.12.54-win-x64.exe`（单文件自包含）。
+1. 下载 `LiteMind.Client-2026.12.12.55-win-x64.exe`（单文件自包含）。
 2. 双击运行，无需单独安装 .NET 运行时。
 3. 仅在单机使用时可直接新建或选择本地项目；需要远程任务时，填写服务器地址并连接。
 
@@ -70,7 +70,7 @@ DB5C2C47DBF2ACC969C6A7CEF6929C16C9C326E71A9A37B892059A75C1A1F816
 
 ### 飞牛 fnOS 服务端
 
-1. 在飞牛应用中心选择手动安装，上传 `cyberzero.litemind-0.1.16.fpk`。
+1. 在飞牛应用中心选择手动安装，上传 `cyberzero.litemind-0.1.17.fpk`。
 2. 安装完成后，从飞牛桌面打开「弱机智能 LiteMind」。
 3. 服务端默认端口为 `7801`；Windows 客户端连接地址通常为 `http://飞牛IP:7801`。
 4. 在网页管理端创建、编辑并保存项目，再选择在线客户端下发执行。
@@ -84,7 +84,7 @@ DB5C2C47DBF2ACC969C6A7CEF6929C16C9C326E71A9A37B892059A75C1A1F816
 
 ```dotenv
 LITEMIND_ADMIN_PASSWORD=你的强密码
-TAG=0.1.16
+TAG=0.1.17
 ```
 
 3. 启动：

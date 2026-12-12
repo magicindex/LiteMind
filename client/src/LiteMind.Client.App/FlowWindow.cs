@@ -41,6 +41,8 @@ public sealed class FlowWindow : Window
     private readonly HashSet<string> _expanded = new();
     /// <summary>拖拽积木刚结束的时间点，用于忽略紧随其后的按钮点击，避免重复插入。</summary>
     private long _suppressToolboxClickUntil;
+    /// <summary>积木流程是否锁定：默认锁定，解锁后才能编辑卡片、积木箱与统一延时。</summary>
+    private bool _locked = true;
     private const string StepDragFormat = "litemind/step-type";
     /// <summary>卡片拖动排序的数据格式，值为卡片当前下标。</summary>
     private const string StepMoveFormat = "litemind/step-move";
@@ -74,7 +76,7 @@ public sealed class FlowWindow : Window
         _titleText = title;
         var hint = new TextBlock
         {
-            Text = "点选卡片后可执行当前动作、编辑名称/按键/延时，或拾取坐标。卡片右下角依次是启用、找图、复制、删除、详情，与浏览器端编辑器一致。按住卡片头部（左侧信息栏 / 类型标签 / ⠿）可拖动调整顺序。拖动节点拾取时「按下=起点、移动后松开=终点」自动记录位移；快捷键可点「拾取」直接按组合键录入。右键卡片可上移/下移/复制/粘贴/删除/置顶/置尾。积木箱的积木可点击插入，也可直接拖到列表中的目标位置。",
+            Text = "点选卡片可执行当前动作；右下角依次为启用、找图、复制、删除、详情。默认锁定，点右下角锁图标解锁后才能编辑。",
             FontSize = 12,
             Margin = new Thickness(0, 4, 0, 10),
             TextWrapping = TextWrapping.Wrap,
@@ -178,7 +180,7 @@ public sealed class FlowWindow : Window
             tile.PointerReleased += (_, _) => tile.Tag = null;
             toolbox.Children.Add(tile);
         }
-        header.Children.Add(new Border
+        var toolboxBorder = new Border
         {
             Background = new SolidColorBrush(Color.Parse("#EAF0EC")),
             BorderBrush = new SolidColorBrush(Color.Parse("#D7E2DB")),
@@ -187,7 +189,8 @@ public sealed class FlowWindow : Window
             Padding = new Thickness(8, 6, 4, 2),
             Margin = new Thickness(0, 0, 0, 10),
             Child = toolbox
-        });
+        };
+        header.Children.Add(toolboxBorder);
 
         var scroll = new ScrollViewer
         {
@@ -250,6 +253,18 @@ public sealed class FlowWindow : Window
         };
         var batchApply = MakeIconButton("M5,12 L10,17 L19,7", "把选中的延时项目应用到全部节点", "#14201A");
         batchApply.Click += (_, _) => ApplyDelayToAll(batchDelayBox, batchMode.SelectedIndex == 1);
+        // 统一延时控件成组，锁定状态下整体禁用。
+        var batchPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        batchPanel.Children.Add(batchLabel);
+        batchPanel.Children.Add(batchMode);
+        batchPanel.Children.Add(batchDelayBox);
+        batchPanel.Children.Add(batchUnit);
+        batchPanel.Children.Add(batchApply);
 
         var separator = new Border
         {
@@ -264,7 +279,6 @@ public sealed class FlowWindow : Window
         {
             Orientation = Orientation.Horizontal,
             Spacing = 8,
-            Margin = new Thickness(0, 12, 0, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         row.Children.Add(run);
@@ -273,11 +287,39 @@ public sealed class FlowWindow : Window
         row.Children.Add(save);
         row.Children.Add(saveAs);
         row.Children.Add(separator);
-        row.Children.Add(batchLabel);
-        row.Children.Add(batchMode);
-        row.Children.Add(batchDelayBox);
-        row.Children.Add(batchUnit);
-        row.Children.Add(batchApply);
+        row.Children.Add(batchPanel);
+
+        // 右下角锁定开关：默认锁定，只有解锁后才能编辑卡片、积木箱与统一延时，避免误改。
+        var lockButton = MakeIconButton(LockIconPath(true), "已锁定：点击解锁后可编辑", "#C0392B");
+        lockButton.Name = "LockButton";
+        var toolbar = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Margin = new Thickness(0, 12, 0, 0)
+        };
+        toolbar.Children.Add(row);
+        lockButton.Margin = new Thickness(8, 0, 0, 0);
+        Grid.SetColumn(lockButton, 1);
+        toolbar.Children.Add(lockButton);
+
+        void ApplyLock(bool locked)
+        {
+            _locked = locked;
+            _blocks.IsHitTestVisible = !locked;
+            toolboxBorder.IsEnabled = !locked;
+            toolboxBorder.Opacity = locked ? 0.55 : 1;
+            batchPanel.IsEnabled = !locked;
+            batchPanel.Opacity = locked ? 0.55 : 1;
+            pickAbsolute.IsEnabled = !locked;
+            if (lockButton.Content is Avalonia.Controls.Shapes.Path icon)
+            {
+                icon.Data = Geometry.Parse(LockIconPath(locked));
+                icon.Stroke = new SolidColorBrush(Color.Parse(locked ? "#C0392B" : "#12A56B"));
+            }
+            ToolTip.SetTip(lockButton, locked ? "已锁定：点击解锁后可编辑" : "已解锁：点击锁定，防止误改");
+            SetStatus(locked ? "已锁定，点击右下角锁图标解锁后可编辑卡片。" : "已解锁，可以编辑卡片，修改后记得保存。");
+        }
+        lockButton.Click += (_, _) => ApplyLock(!_locked);
 
         _status.Text = string.Empty;
         _status.FontSize = 12;
@@ -317,7 +359,7 @@ public sealed class FlowWindow : Window
         KeyDown += OnWindowKeyDown;
 
         var bottom = new StackPanel();
-        bottom.Children.Add(row);
+        bottom.Children.Add(toolbar);
         bottom.Children.Add(_status);
 
         var root = new Grid
@@ -332,6 +374,7 @@ public sealed class FlowWindow : Window
         root.Children.Add(bottom);
         Content = root;
 
+        ApplyLock(true);
         RenderBlocks();
     }
 
@@ -362,6 +405,12 @@ public sealed class FlowWindow : Window
         ToolTip.SetTip(button, tooltip);
         return button;
     }
+
+    /// <summary>锁图标路径：锁定为闭合锁梁，解锁为开口锁梁。</summary>
+    private static string LockIconPath(bool locked)
+        => locked
+            ? "M7,11 H17 A1.5,1.5 0 0 1 18.5,12.5 V19 A1.5,1.5 0 0 1 17,20.5 H7 A1.5,1.5 0 0 1 5.5,19 V12.5 A1.5,1.5 0 0 1 7,11 Z M8.5,11 V8 A3.5,3.5 0 0 1 15.5,8 V11"
+            : "M7,11 H17 A1.5,1.5 0 0 1 18.5,12.5 V19 A1.5,1.5 0 0 1 17,20.5 H7 A1.5,1.5 0 0 1 5.5,19 V12.5 A1.5,1.5 0 0 1 7,11 Z M8.5,11 V8 A3.5,3.5 0 0 1 15.5,8";
 
     private void RenderBlocks()
     {
@@ -645,8 +694,8 @@ public sealed class FlowWindow : Window
             Height = 24,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(on ? Colors.White : Color.Parse("#F2F5F3")),
-            BorderBrush = new SolidColorBrush(on ? Blend(color, Colors.White, 0.45) : Color.Parse("#DDE5E0")),
+            Background = new SolidColorBrush(on ? Colors.White : Color.Parse("#F4F6F5")),
+            BorderBrush = new SolidColorBrush(Color.Parse("#DDE5E0")),
             BorderThickness = new Thickness(1),
             VerticalContentAlignment = VerticalAlignment.Center,
             HorizontalContentAlignment = HorizontalAlignment.Center
@@ -706,6 +755,11 @@ public sealed class FlowWindow : Window
             MinHeight = 0,
             FontSize = 11,
             Padding = new Thickness(8, 0),
+            // 与卡片其它小按钮统一：同高、同圆角、同边框颜色。
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Background = new SolidColorBrush(Color.Parse("#F4F6F5")),
+            BorderBrush = new SolidColorBrush(Color.Parse("#DDE5E0")),
             VerticalContentAlignment = VerticalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand)
         };
@@ -742,8 +796,8 @@ public sealed class FlowWindow : Window
             MinHeight = 0,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(on ? Colors.White : Color.Parse("#F2F5F3")),
-            BorderBrush = new SolidColorBrush(on ? Color.Parse("#BFE4D3") : Color.Parse("#DDE5E0")),
+            Background = new SolidColorBrush(on ? Colors.White : Color.Parse("#F4F6F5")),
+            BorderBrush = new SolidColorBrush(Color.Parse("#DDE5E0")),
             BorderThickness = new Thickness(1),
             Cursor = new Cursor(StandardCursorType.Hand)
         };
@@ -1509,10 +1563,11 @@ public sealed class FlowWindow : Window
             apply(ms);
             valueBox!.Text = FormatSeconds(ms);
             SetStatus(statusText);
-        }, 30);
+        }, 26);
         valueBox.BorderThickness = new Thickness(0);
         valueBox.Background = Brushes.Transparent;
-        valueBox.Padding = new Thickness(1, 0);
+        valueBox.Padding = new Thickness(0);
+        valueBox.FontSize = 11;
         valueBox.HorizontalContentAlignment = HorizontalAlignment.Center;
 
         var unit = new TextBlock
