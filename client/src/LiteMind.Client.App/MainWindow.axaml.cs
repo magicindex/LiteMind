@@ -57,6 +57,7 @@ public partial class MainWindow : Window
     private bool _savedTopmost;
     private PixelPoint? _miniDragOrigin;
     private Point _miniDragStart;
+    private DispatcherTimer? _positionSaveTimer;
 
     public MainWindow()
     {
@@ -76,6 +77,9 @@ public partial class MainWindow : Window
         });
         _overlay.CountdownEnded += () => Dispatcher.UIThread.Post(() => MiniRing.Progress = 0);
         _settings = SettingsStore.Load();
+        // 启动时优先回到上次拖动后的位置；没有记录或该位置已不在任何屏幕内则保持居中显示。
+        RestoreSavedWindowPosition();
+        PositionChanged += (_, _) => ScheduleSaveWindowPosition();
         UpdateServerDisplay();
 
         _hooks.ToggleRecordingRequested += () => Dispatcher.UIThread.Post(() => ToggleRecording());
@@ -176,7 +180,114 @@ public partial class MainWindow : Window
     {
         Show();
         WindowState = WindowState.Normal;
+        RestoreAfterRestore();
         Activate();
+    }
+
+    /// <summary>恢复上次记录的窗口位置；没有记录或该位置已不在任何屏幕内时返回，保持启动居中。</summary>
+    private void RestoreSavedWindowPosition()
+    {
+        if (_settings.WindowLeft is not { } left || _settings.WindowTop is not { } top)
+        {
+            return;
+        }
+        var saved = new PixelPoint(left, top);
+        if (!IsPositionOnScreen(saved))
+        {
+            return;
+        }
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Position = saved;
+    }
+
+    /// <summary>从最小化或托盘恢复时，若系统把窗口挪到了屏幕外，重新放到上次记录的位置或屏幕中央。</summary>
+    private void RestoreAfterRestore()
+    {
+        if (_mini)
+        {
+            return;
+        }
+        if (IsPositionOnScreen(Position))
+        {
+            return;
+        }
+        if (_settings.WindowLeft is { } left && _settings.WindowTop is { } top)
+        {
+            Position = new PixelPoint(left, top);
+            return;
+        }
+        if (Screens.Primary is { } screen)
+        {
+            var area = screen.WorkingArea;
+            var scale = screen.Scaling;
+            Position = new PixelPoint(
+                area.X + (int)Math.Round((area.Width - Bounds.Width * scale) / 2),
+                area.Y + (int)Math.Round((area.Height - Bounds.Height * scale) / 2));
+        }
+    }
+
+    /// <summary>判断窗口左上角是否落在某块屏幕的可用区域内（保留标题栏拖动区域，避免窗口整体在屏幕外）。</summary>
+    private bool IsPositionOnScreen(PixelPoint position)
+    {
+        const int minVisibleWidth = 120;
+        const int minVisibleHeight = 40;
+        foreach (var screen in Screens.All)
+        {
+            var area = screen.WorkingArea;
+            if (position.X + minVisibleWidth > area.X && position.X < area.Right
+                && position.Y + minVisibleHeight > area.Y && position.Y < area.Bottom)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>拖动/缩放过程中频繁写盘没有意义，停止变化 500ms 后再记录窗口位置。</summary>
+    private void ScheduleSaveWindowPosition()
+    {
+        if (_positionSaveTimer == null)
+        {
+            _positionSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _positionSaveTimer.Tick += (_, _) =>
+            {
+                _positionSaveTimer?.Stop();
+                SaveWindowPosition();
+            };
+        }
+        _positionSaveTimer.Stop();
+        _positionSaveTimer.Start();
+    }
+
+    /// <summary>把当前窗口左上角记录到设置里；mini 模式、最小化状态和屏幕外的坐标不记录。</summary>
+    private void SaveWindowPosition()
+    {
+        if (_mini || WindowState != WindowState.Normal)
+        {
+            return;
+        }
+        var position = Position;
+        // 最小化时系统会把窗口坐标推到 -32000 附近，这类值直接丢弃。
+        if (position.X < -10000 || position.Y < -10000 || !IsPositionOnScreen(position))
+        {
+            return;
+        }
+        if (_settings.WindowLeft == position.X && _settings.WindowTop == position.Y)
+        {
+            return;
+        }
+        _settings.WindowLeft = position.X;
+        _settings.WindowTop = position.Y;
+        SettingsStore.Save(_settings);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == WindowStateProperty && WindowState == WindowState.Normal)
+        {
+            RestoreAfterRestore();
+        }
     }
 
     private void ExitApp()
@@ -1441,6 +1552,8 @@ public partial class MainWindow : Window
         }
 
         _runCts?.Cancel();
+        _positionSaveTimer?.Stop();
+        SaveWindowPosition();
         var reporter = _executionReporter;
         if (reporter != null)
         {

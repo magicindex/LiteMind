@@ -27,6 +27,12 @@ public sealed class ClientSettings
     /// <summary>自动接受远程任务：默认 false = 收到服务器下发任务时弹窗等待手动确认；
     /// 为 true 时弹窗显示 10 秒倒计时，倒计时结束自动按服务器项目数据开始执行，倒计时内可点「忽略」或按 Esc 取消。</summary>
     public bool AutoAcceptTasks { get; set; } = false;
+
+    /// <summary>上次关闭或拖动结束时的窗口左上角 X（屏幕像素）；为 null 表示没有记录，启动时居中显示。</summary>
+    public int? WindowLeft { get; set; }
+
+    /// <summary>上次关闭或拖动结束时的窗口左上角 Y（屏幕像素）；为 null 表示没有记录，启动时居中显示。</summary>
+    public int? WindowTop { get; set; }
 }
 
 public static class SettingsStore
