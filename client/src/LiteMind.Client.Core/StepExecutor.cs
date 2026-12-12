@@ -33,11 +33,12 @@ public sealed class StepExecutor
         _findImagePositioning = findImagePositioning;
     }
 
-    public async Task RunAsync(ProjectDoc project, CancellationToken ct)
+    public async Task RunAsync(ProjectDoc project, CancellationToken ct, int afterStepDelayMs = 0)
     {
         _log($"开始执行「{project.Name}」，共 {project.Steps.Count} 个节点");
-        foreach (var step in project.Steps)
+        for (var i = 0; i < project.Steps.Count; i++)
         {
+            var step = project.Steps[i];
             ct.ThrowIfCancellationRequested();
             if (!step.Enabled)
             {
@@ -46,6 +47,11 @@ public sealed class StepExecutor
             }
             _onStep?.Invoke(step);
             await ExecuteWithRetryAsync(step, ct);
+            // 步骤间隔：留出时间等目标程序响应（如弹出窗口），再移动鼠标执行下一张卡片。
+            if (afterStepDelayMs > 0 && i < project.Steps.Count - 1)
+            {
+                await Task.Delay(afterStepDelayMs, ct);
+            }
         }
         _log("执行完成");
     }

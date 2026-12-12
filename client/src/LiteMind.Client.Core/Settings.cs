@@ -31,6 +31,10 @@ public sealed class ClientSettings
     /// <summary>上次关闭或拖动结束时的窗口左上角 X（屏幕像素）；为 null 表示没有记录，启动时居中显示。</summary>
     public int? WindowLeft { get; set; }
 
+    /// <summary>步骤间隔（秒）：每张卡片执行完成后等待该时间，再执行下一张卡片。
+    /// 用来等目标程序的界面（如弹窗）出现，避免鼠标已经跳到下一个位置而弹窗还没出来。</summary>
+    public double StepIntervalSeconds { get; set; } = 0.5;
+
     /// <summary>上次关闭或拖动结束时的窗口左上角 Y（屏幕像素）；为 null 表示没有记录，启动时居中显示。</summary>
     public int? WindowTop { get; set; }
 }

@@ -27,7 +27,12 @@ public sealed class FlowWindow : Window
     private readonly Action<string> _log;
     private readonly WindowsInputService? _hooks;
     private readonly TextBlock _titleText;
+    /// <summary>步骤间隔（秒）：卡片执行完成后等待该时间再跳到下一张 / 执行下一张。</summary>
+    private double _stepIntervalSeconds;
+    private readonly Action<double>? _stepIntervalChanged;
     private readonly StackPanel _blocks = new();
+    /// <summary>当前渲染出的卡片控件，按节点顺序排列，用于步进跳转时滚动到目标卡片。</summary>
+    private readonly List<Control> _cards = new();
     private readonly TextBlock _status = new();
 
     private ProjectDoc _project;
@@ -43,7 +48,7 @@ public sealed class FlowWindow : Window
     /// <summary>卡片拖动排序的数据格式，值为卡片当前下标。</summary>
     private const string StepMoveFormat = "litemind/step-move";
 
-    public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, WindowsInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<Task<ProjectDoc>>? reloadLocal = null)
+    public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, WindowsInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<Task<ProjectDoc>>? reloadLocal = null, double stepIntervalSeconds = 0.5, Action<double>? stepIntervalChanged = null)
     {
         _project = project;
         _server = server;
@@ -52,6 +57,8 @@ public sealed class FlowWindow : Window
         _runOnce = runOnce;
         _log = log;
         _hooks = hooks;
+        _stepIntervalSeconds = Math.Clamp(stepIntervalSeconds, 0, 60);
+        _stepIntervalChanged = stepIntervalChanged;
 
         Title = "积木流程 · " + project.Name;
         Icon = AppIcons.Window;
@@ -242,6 +249,63 @@ public sealed class FlowWindow : Window
         var batchApply = MakeIconButton("M5,12 L10,17 L19,7", "把延时应用到全部节点", "#14201A");
         batchApply.Click += (_, _) => ApplyDelayToAll(batchDelayBox);
 
+        // 步骤间隔：每张卡片执行完成后先等这段时间，再执行/跳到下一张，
+        // 避免目标程序（比如点击后弹出的窗口）还没响应，鼠标就已经移到下一个坐标。
+        var intervalLabel = new TextBlock
+        {
+            Text = "步骤间隔",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Color.Parse("#66756D")),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        var intervalBox = new TextBox
+        {
+            Width = 64,
+            Height = 32,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Text = _stepIntervalSeconds.ToString("0.#", CultureInfo.InvariantCulture)
+        };
+        ToolTip.SetTip(intervalBox, "每张卡片执行完成后等待多久，再执行下一张卡片（用来等目标程序的弹窗出现）");
+        intervalBox.TextChanged += (_, _) =>
+        {
+            if (!double.TryParse((intervalBox.Text ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+            {
+                return;
+            }
+            _stepIntervalSeconds = Math.Clamp(seconds, 0, 60);
+        };
+        intervalBox.LostFocus += (_, _) =>
+        {
+            _stepIntervalChanged?.Invoke(_stepIntervalSeconds);
+            SetStatus($"步骤间隔已设为 {_stepIntervalSeconds:0.#} 秒，下一张卡片会在当前卡片完成后等待该时间。");
+        };
+        var intervalUnit = new TextBlock
+        {
+            Text = "秒",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Color.Parse("#66756D")),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 0, 0)
+        };
+        var intervalRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 8, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        intervalRow.Children.Add(intervalLabel);
+        intervalRow.Children.Add(intervalBox);
+        intervalRow.Children.Add(intervalUnit);
+        intervalRow.Children.Add(new TextBlock
+        {
+            Text = "（卡片执行完成后等待该时间，再跳到下一张）",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(Color.Parse("#9AA6A0")),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0)
+        });
+
         var separator = new Border
         {
             Width = 1,
@@ -308,6 +372,7 @@ public sealed class FlowWindow : Window
 
         var bottom = new StackPanel();
         bottom.Children.Add(row);
+        bottom.Children.Add(intervalRow);
         bottom.Children.Add(_status);
 
         var root = new Grid
@@ -356,6 +421,7 @@ public sealed class FlowWindow : Window
     private void RenderBlocks()
     {
         _blocks.Children.Clear();
+        _cards.Clear();
         if (_project.Steps.Count == 0)
         {
             _blocks.Children.Add(new TextBlock
@@ -371,8 +437,20 @@ public sealed class FlowWindow : Window
         {
             var step = _project.Steps[i];
             step.Name = LocalizeName(step.Name);
-            _blocks.Children.Add(BuildCard(step, i, i == _selected));
+            var card = BuildCard(step, i, i == _selected);
+            _cards.Add(card);
+            _blocks.Children.Add(card);
         }
+    }
+
+    /// <summary>把指定卡片滚动到可视区域，步进跳到下一张时让用户直接看到目标卡片的位置。</summary>
+    private void ScrollToCard(int index)
+    {
+        if (index < 0 || index >= _cards.Count)
+        {
+            return;
+        }
+        _cards[index].BringIntoView();
     }
 
     /// <summary>构建单张卡片：名称栏配色、内联编辑字段、延时框与右键菜单，与服务器端编辑器保持一致。</summary>
@@ -928,12 +1006,19 @@ public sealed class FlowWindow : Window
         try
         {
             await RunSingleAsync(single);
+            // 先等「步骤间隔」再跳到下一张：给目标程序留出响应时间（例如点击后弹出的窗口）。
+            var waitMs = (int)Math.Round(_stepIntervalSeconds * 1000);
+            if (waitMs > 0)
+            {
+                await Task.Delay(waitMs);
+            }
             // 执行成功后跳到下一张启用的卡片，便于继续验证或随时修正。
             var next = NextEnabledIndex(executedIndex + 1);
             if (next != null)
             {
                 _selected = next.Value;
                 RenderBlocks();
+                ScrollToCard(_selected);
                 SetStatus($"#{executedIndex + 1} 执行完成，已跳到 #{next.Value + 1} {StepTypeLabel(_project.Steps[next.Value])}，可修正后再次点步进继续。");
             }
             else

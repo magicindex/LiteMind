@@ -1244,7 +1244,7 @@ public partial class MainWindow : Window
                 {
                     AppendLog($"[循环 {i + 1}/{loops}] {project.Name}");
                 }
-                await executor.RunAsync(project, _runCts.Token);
+                await executor.RunAsync(project, _runCts.Token, (int)Math.Round(_settings.StepIntervalSeconds * 1000));
             }
             SetStatusText(_server == null ? "单机模式 · 空闲" : "已连接 · 空闲");
         }
@@ -1486,7 +1486,13 @@ public partial class MainWindow : Window
                 project = await _server.GetProjectAsync(_projects[index].Id, CancellationToken.None);
             }
             // 积木流程页的执行（执行当前卡片 / 步进）归为调试执行日志，便于与手动、自动执行区分排查。
-            var window = new FlowWindow(project, _server, p => RunProjectAsync(p, 1, source: "debug"), AppendLog, _hooks, saveLocal, reloadLocal);
+            var window = new FlowWindow(project, _server, p => RunProjectAsync(p, 1, source: "debug"), AppendLog, _hooks, saveLocal, reloadLocal,
+                _settings.StepIntervalSeconds,
+                seconds =>
+                {
+                    _settings.StepIntervalSeconds = seconds;
+                    SettingsStore.Save(_settings);
+                });
             // 打开积木流程时，主窗口收起为右下角 mini 胶囊；积木窗口关闭后自动恢复。
             _miniByFlow = EnterMiniMode();
             window.Closed += (_, _) =>
