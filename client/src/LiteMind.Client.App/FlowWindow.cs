@@ -1885,7 +1885,7 @@ public sealed class FlowWindow : Window
         return Win32.GetCursorPos(out var point) ? (point.X, point.Y) : (0, 0);
     }
 
-    private static StepDoc CloneStep(StepDoc src) => new()
+    internal static StepDoc CloneStep(StepDoc src) => new()
     {
         Id = src.Id,
         Type = src.Type,

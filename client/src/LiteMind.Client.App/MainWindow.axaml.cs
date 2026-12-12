@@ -1402,9 +1402,12 @@ public partial class MainWindow : Window
         var menu = new ContextMenu { Placement = PlacementMode.Pointer };
         var rename = new MenuItem { Header = "重命名" };
         rename.Click += (_, _) => RenameProject(project);
+        var duplicate = new MenuItem { Header = "复制项目" };
+        duplicate.Click += (_, _) => DuplicateProject(project);
         var run = new MenuItem { Header = "执行选中项目" };
         run.Click += async (_, _) => await RunProjectByIndexAsync(index);
         menu.Items.Add(rename);
+        menu.Items.Add(duplicate);
         // 只有在线时才显示“保存到服务器”；单机模式项目本身就在本地。
         if (_server != null)
         {
@@ -1415,6 +1418,49 @@ public partial class MainWindow : Window
         menu.Items.Add(run);
         menu.Open(ProjectsList);
         e.Handled = true;
+    }
+
+    /// <summary>复制项目：把当前项目的全部卡片复制成一个新项目，原项目保持不变。</summary>
+    private async void DuplicateProject(ProjectDoc project)
+    {
+        var dialog = new NamePromptWindow(
+            project.Name + " 副本",
+            "复制项目",
+            "输入新项目名称",
+            "将复制全部卡片到新项目，原项目不受影响。");
+        var name = (await dialog.ShowDialog<string?>(this))?.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return;
+        }
+        try
+        {
+            if (_server == null)
+            {
+                var source = LocalProjectStore.Get(project.Id) ?? project;
+                var copy = new ProjectDoc
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Name = name,
+                    Steps = source.Steps.Select(FlowWindow.CloneStep).ToList(),
+                    CreatedAt = DateTimeOffset.Now,
+                    UpdatedAt = DateTimeOffset.Now
+                };
+                LocalProjectStore.Save(copy);
+                LoadLocalProjects();
+                AppendLog($"本地项目「{project.Name}」已复制为「{name}」。");
+                return;
+            }
+            // 列表里的项目可能只有概要信息，先取完整卡片再复制。
+            var full = await _server.GetProjectAsync(project.Id, CancellationToken.None);
+            await _server.UploadProjectAsync(name, full.Steps.Select(FlowWindow.CloneStep).ToList(), CancellationToken.None);
+            AppendLog($"项目「{project.Name}」已复制为「{name}」。");
+            await RefreshProjectsAsync();
+        }
+        catch (Exception ex)
+        {
+            AppendLog("复制项目失败：" + ex.Message);
+        }
     }
 
     private async void RenameProject(ProjectDoc project)
