@@ -251,7 +251,22 @@ public sealed class FlowWindow : Window
             Foreground = new SolidColorBrush(Color.Parse("#66756D")),
             VerticalAlignment = VerticalAlignment.Center
         };
-        var batchApply = MakeIconButton("M5,12 L10,17 L19,7", "把选中的延时项目应用到全部节点", "#14201A");
+        // 用文字按钮替代对勾图标，避免被误认为「保存」。
+        var batchApply = new Button
+        {
+            Content = "同步更新",
+            Height = 26,
+            MinHeight = 0,
+            FontSize = 11.5,
+            Padding = new Thickness(9, 0),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Background = new SolidColorBrush(Color.Parse("#F4F6F5")),
+            BorderBrush = new SolidColorBrush(Color.Parse("#DDE5E0")),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        ToolTip.SetTip(batchApply, "把选中的延时项目同步更新到全部卡片");
         batchApply.Click += (_, _) => ApplyDelayToAll(batchDelayBox, batchMode.SelectedIndex == 1);
         // 统一延时控件成组，锁定状态下整体禁用。
         var batchPanel = new StackPanel
