@@ -179,7 +179,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
   transition: background .12s ease, border-color .12s ease;
 }
 .palette-block:hover { background: var(--surface-muted); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
-.palette-block .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+.palette-block .picon { width: 16px; height: 16px; color: var(--accent); flex: none; }
 .palette .hint { margin-top: 4px; }
 .p-click { --accent: var(--c-click); }
 .p-text { --accent: var(--c-text); }
@@ -442,13 +442,13 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
   <div class="scratch">
     <aside class="palette">
       <span class="palette-title">积木箱</span>
-      <button class="palette-block p-click" data-add="click"><span class="dot"></span>鼠标单击</button>
-      <button class="palette-block p-click" data-add="click2"><span class="dot"></span>鼠标双击</button>
-      <button class="palette-block p-text" data-add="text"><span class="dot"></span>输入文本</button>
-      <button class="palette-block p-hotkey" data-add="hotkey"><span class="dot"></span>发送快捷键</button>
-      <button class="palette-block p-wait" data-add="wait"><span class="dot"></span>等待</button>
-      <button class="palette-block p-home" data-add="home"><span class="dot"></span>鼠标归零</button>
-      <button class="palette-block p-drag" data-add="drag"><span class="dot"></span>鼠标拖动</button>
+      <button class="palette-block p-click" data-add="click"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l6 6"/></svg>鼠标单击</button>
+      <button class="palette-block p-click" data-add="click2"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l3.5 3.5"/><path d="M15 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0z"/><path d="M13.5 17a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0z"/></svg>鼠标双击</button>
+      <button class="palette-block p-text" data-add="text"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/></svg>输入文本</button>
+      <button class="palette-block p-hotkey" data-add="hotkey"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M8 10h.01M12 10h.01M16 10h.01M7 14h10"/></svg>发送快捷键</button>
+      <button class="palette-block p-wait" data-add="wait"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16z"/><path d="M12 8v4l3 2"/></svg>等待</button>
+      <button class="palette-block p-home" data-add="home"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16z"/><path d="M12 4v16M4 12h16"/></svg>鼠标归零</button>
+      <button class="palette-block p-drag" data-add="drag"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>鼠标拖动</button>
       <span class="hint">点击积木追加到脚本末尾；拖动脚本中的 ⠿ 调整顺序。</span>
     </aside>
     <section class="script-panel">

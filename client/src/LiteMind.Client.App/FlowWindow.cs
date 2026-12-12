@@ -87,6 +87,16 @@ public sealed class FlowWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 4)
         });
+        // 积木箱每项配一个与网页端一致的彩色线描图标（路径数据与 editor.html 中的 SVG 同源）。
+        var icons = new Dictionary<string, (string data, string stroke)>
+        {
+            ["click"] = ("M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z M13 13l6 6", "#2f6fed"),
+            ["drag"] = ("M5 9l-3 3 3 3 M9 5l3-3 3 3 M15 19l-3 3-3-3 M19 9l3 3-3 3 M2 12h20 M12 2v20", "#0891b2"),
+            ["hotkey"] = ("M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M8 10h.01 M12 10h.01 M16 10h.01 M7 14h10", "#c026d3"),
+            ["text"] = ("M4 7V5h16v2 M12 5v14 M9 19h6", "#7c3aed"),
+            ["wait"] = ("M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16z M12 8v4l3 2", "#d97706"),
+            ["mouse_home"] = ("M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16z M12 4v16 M4 12h16", "#0d9488"),
+        };
         foreach (var (type, label) in new[]
         {
             ("click", "点击"),
@@ -97,9 +107,23 @@ public sealed class FlowWindow : Window
             ("mouse_home", "归零")
         })
         {
+            var (data, stroke) = icons[type];
+            var toolIcon = new Avalonia.Controls.Shapes.Path
+            {
+                Data = Geometry.Parse(data),
+                Stroke = new SolidColorBrush(Color.Parse(stroke)),
+                StrokeThickness = 1.8,
+                StrokeLineCap = PenLineCap.Round,
+                Width = 15,
+                Height = 15,
+                Stretch = Stretch.Uniform,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0)
+            };
+            var toolLabel = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
             var tile = new Button
             {
-                Content = label,
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { toolIcon, toolLabel } },
                 Height = 26,
                 FontSize = 12,
                 Padding = new Thickness(10, 0),
