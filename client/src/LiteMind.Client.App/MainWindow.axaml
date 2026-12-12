@@ -451,15 +451,24 @@
                                    Margin="6,0,2,0"
                                    IsVisible="False" />
 
-                        <Grid Grid.Column="3" Width="34" Height="34" VerticalAlignment="Center">
+                        <Grid Grid.Column="3" Width="42" Height="42" VerticalAlignment="Center">
                             <Border x:Name="MiniDot"
                                     Width="8" Height="8" CornerRadius="4"
                                     HorizontalAlignment="Center" VerticalAlignment="Center"
                                     Background="#9AA8A1" />
                             <controls:MiniRingControl x:Name="MiniRing"
-                                                      Width="32" Height="32"
+                                                      Width="40" Height="40"
                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
                                                       IsVisible="False" />
+                            <!-- 当前执行卡片序号：叠在圆环中央，用于快速定位执行到第几步 -->
+                            <TextBlock x:Name="MiniStepIndex"
+                                       Text=""
+                                       FontSize="13"
+                                       FontWeight="Bold"
+                                       Foreground="#B45309"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       IsVisible="False" />
                         </Grid>
                     </Grid>
                 </Border>

@@ -46,6 +46,8 @@ public partial class MainWindow : Window
     private int _runTotalLoops;
     private int _runCurrentLoop;
     private string _currentStepName = "";
+    /// <summary>当前执行到的卡片序号（从 1 开始），显示在 mini 右侧圆环里，便于快速定位出错卡片。</summary>
+    private int _currentStepIndex;
     private string _lastLogLine = "";
     private string? _activeAssignmentId;
     private TrayIcon? _tray;
@@ -668,6 +670,7 @@ public partial class MainWindow : Window
             MiniDot.Background = new SolidColorBrush(Color.Parse("#EC4899"));
             MiniDot.IsVisible = true;
             MiniRing.IsVisible = false;
+            MiniStepIndex.IsVisible = false;
             MiniLoopText.IsVisible = false;
             MiniEscHint.IsVisible = true;
             MiniEscHint.Foreground = new SolidColorBrush(Color.Parse("#B4527F"));
@@ -698,6 +701,7 @@ public partial class MainWindow : Window
             MiniStatusText.Foreground = new SolidColorBrush(Color.Parse("#101C16"));
             MiniDot.IsVisible = true;
             MiniRing.IsVisible = false;
+            MiniStepIndex.IsVisible = false;
             MiniLoopText.IsVisible = false;
             MiniEscHint.IsVisible = false;
             MiniGold.IsActive = false;
@@ -712,6 +716,10 @@ public partial class MainWindow : Window
             return;
         }
         var name = string.IsNullOrWhiteSpace(_currentStepName) ? "执行中" : _currentStepName;
+        // 右侧圆环中央显示当前卡片序号，方便一眼定位执行到第几步、出错在哪张卡片。
+        MiniStepIndex.Text = _currentStepIndex > 0 ? _currentStepIndex.ToString() : "";
+        MiniStepIndex.IsVisible = _currentStepIndex > 0;
+        MiniRing.ShowCenterDot = _currentStepIndex <= 0;
         if (_runTotalLoops > 1)
         {
             MiniStatusText.Text = $"{name} · 循环 {_runCurrentLoop}/{_runTotalLoops}";
@@ -1206,6 +1214,7 @@ public partial class MainWindow : Window
         _runTotalLoops = loops;
         _runCurrentLoop = 0;
         _currentStepName = "";
+        _currentStepIndex = 0;
         _lastLogLine = "";
         _activeAssignmentId = assignmentId;
         if (assignmentId != null)
@@ -1232,6 +1241,7 @@ public partial class MainWindow : Window
                 step =>
                 {
                     _currentStepName = string.IsNullOrWhiteSpace(step.Name) ? step.Type : step.Name;
+                    _currentStepIndex = project.Steps.IndexOf(step) + 1;
                     Dispatcher.UIThread.Post(UpdateExecutionMiniText);
                 },
                 matcher: _matcher,
@@ -1265,6 +1275,10 @@ public partial class MainWindow : Window
             _hooks.ExecutionActive = false;
             MiniRing.IsVisible = false;
             MiniRing.Progress = 0;
+            MiniStepIndex.IsVisible = false;
+            MiniStepIndex.Text = "";
+            MiniRing.ShowCenterDot = true;
+            _currentStepIndex = 0;
             MiniLoopText.IsVisible = false;
             _runCts?.Dispose();
             _runCts = null;

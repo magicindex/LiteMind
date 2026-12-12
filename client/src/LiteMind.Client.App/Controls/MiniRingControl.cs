@@ -20,10 +20,20 @@ public sealed class MiniRingControl : Control
         set => SetValue(ProgressProperty, value);
     }
 
+    /// <summary>是否绘制中心小圆点；圈内要显示卡片序号时关闭，避免与数字重叠。</summary>
+    public static readonly StyledProperty<bool> ShowCenterDotProperty =
+        AvaloniaProperty.Register<MiniRingControl, bool>(nameof(ShowCenterDot), true);
+
+    public bool ShowCenterDot
+    {
+        get => GetValue(ShowCenterDotProperty);
+        set => SetValue(ShowCenterDotProperty, value);
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == ProgressProperty)
+        if (change.Property == ProgressProperty || change.Property == ShowCenterDotProperty)
         {
             InvalidateVisual();
         }
@@ -66,8 +76,11 @@ public sealed class MiniRingControl : Control
             }
         }
 
-        // 中心点
-        context.DrawEllipse(new SolidColorBrush(Color.FromArgb(255, 245, 158, 11)), null, center, 2.2, 2.2);
+        // 中心点（圈内显示序号时省略）
+        if (ShowCenterDot)
+        {
+            context.DrawEllipse(new SolidColorBrush(Color.FromArgb(255, 245, 158, 11)), null, center, 2.2, 2.2);
+        }
     }
 }
 
