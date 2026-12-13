@@ -1,12 +1,13 @@
 ﻿# 弱机智能 LiteMind
 
-LiteMind 是一套键鼠录制与自动回放工具，由 **Windows 客户端** 和 **服务端** 组成。服务端可安装为飞牛 fnOS 应用（fpk），也可以用 Docker Compose 一键部署。它把鼠标点击、拖动、键盘输入、文本粘贴和等待等操作保存为可视化积木流程，支持本机回放，也支持由服务端统一管理并下发到多台客户端执行。
+LiteMind 是一套键鼠录制与自动回放工具，由 **Windows / macOS 客户端** 和 **服务端** 组成。服务端可安装为飞牛 fnOS 应用（fpk），也可以用 Docker Compose 一键部署。它把鼠标点击、拖动、键盘输入、文本粘贴和等待等操作保存为可视化积木流程，支持本机回放，也支持由服务端统一管理并下发到多台客户端执行。
 
 ## 下载
 
 | 组件 | 当前版本 | 安装包 |
 | --- | --- | --- |
 | Windows 客户端（x64，自包含单文件） | 2026.12.12.58 | [LiteMind.Client-2026.12.12.58-win-x64.exe](dist/LiteMind.Client-2026.12.12.58-win-x64.exe) |
+| macOS 客户端（Intel x64，.app） | 2026.12.12.59 | [LiteMind-2026.12.12.59-osx-x64.zip](dist/LiteMind-2026.12.12.59-osx-x64.zip) |
 | 飞牛 fnOS 服务端（x86_64） | 0.1.17 | [cyberzero.litemind-0.1.17.fpk](dist/cyberzero.litemind-0.1.17.fpk) |
 | Docker 服务端镜像（x86_64） | 0.1.17 | `ghcr.io/magicindex/litemind:0.1.17`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
 
@@ -26,6 +27,12 @@ Windows 客户端：
 3F3A1C2D9CDA9D9E9B1AB63FEBB1E98D15A3A83836AAED26FC58D0E7CA057391
 ```
 
+macOS 客户端：
+
+```text
+0ADE43AD5371EFDDA7D8B4A9795C097DD17EACC74FE9AABD8E05A292DD06A0C0
+```
+
 ## 主要功能
 
 - **键鼠录制与回放**：支持单击、双击、拖动、快捷键、文本粘贴、等待和鼠标归零。
@@ -34,7 +41,7 @@ Windows 客户端：
 - **快捷键拾取**：点击快捷键节点的「拾取」按钮，直接按下组合键完成录入，按 Esc 取消。
 - **坐标现场校准**：通过屏幕浮层重新拾取固定坐标，支持多显示器与 DPI 缩放。
 - **单机模式**：不连接服务器也能保存本地项目并手动执行。
-- **多终端任务**：服务端保存项目并下发到在线 Windows 客户端，支持循环执行和状态回传。
+- **多终端任务**：服务端保存项目并下发到在线客户端（Windows / macOS），支持循环执行和状态回传。
 - **版本检测**：服务端定时对照 GitHub 发布，发现服务端或客户端新版本时在控制台顶部提示并写入系统日志，同时标记仍在使用旧客户端的终端。
 - **窗口定位与找图校正**：按窗口标题匹配目标位置，降低窗口移动造成的影响。
 
@@ -68,11 +75,22 @@ Windows 客户端：
 
 常用快捷键：`F9` 开始/停止录制，`Esc` 停止录制或执行，`Ctrl+N` 新建录制。
 
+### macOS 客户端
+
+1. 下载 `LiteMind-2026.12.12.59-osx-x64.zip`，解压后把 `LiteMind.app` 拖入「应用程序」。
+2. 首次打开若被系统拦截：右键 `LiteMind.app` → 打开；或执行 `xattr -dr com.apple.quarantine /Applications/LiteMind.app`。
+3. 打开 系统设置 → 隐私与安全性，完成两项授权后重启客户端：
+   - **辅助功能**：勾选 LiteMind。未授权时无法录制全局键鼠，`F9` / `F10` / `Esc` 全局热键失效，客户端日志会给出提示。
+   - **屏幕录制**：勾选 LiteMind。未授权时找图抓不到窗口内容，会自动回退到录制坐标。
+4. 快捷键与 Windows 版一致：`F9` 开始/停止录制，`F10` 单步执行，`Esc` 停止录制或执行。
+
+> 已知限制：当前发布的是 Intel（x86_64）版本，Apple Silicon 需经 Rosetta 运行；多显示器混合缩放按主屏比例统一换算。
+
 ### 飞牛 fnOS 服务端
 
 1. 在飞牛应用中心选择手动安装，上传 `cyberzero.litemind-0.1.17.fpk`。
 2. 安装完成后，从飞牛桌面打开「弱机智能 LiteMind」。
-3. 服务端默认端口为 `7801`；Windows 客户端连接地址通常为 `http://飞牛IP:7801`。
+3. 服务端默认端口为 `7801`；客户端（Windows / macOS）连接地址通常为 `http://飞牛IP:7801`。
 4. 在网页管理端创建、编辑并保存项目，再选择在线客户端下发执行。
 
 ### Docker Compose 一键部署
@@ -129,6 +147,19 @@ docker compose down         # 停止（数据保留在 litemind-data 卷）
 dotnet publish client/src/LiteMind.Client.App/LiteMind.Client.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o client/publish/win-x64
 ```
 
+### macOS 客户端
+
+需要 .NET 8 SDK（脚本不会自动安装）与系统自带的 `sips` / `iconutil` / `codesign`：
+
+```bash
+cd client
+chmod +x build-macos.sh
+./build-macos.sh            # Intel（osx-x64）
+./build-macos.sh osx-arm64  # Apple Silicon
+```
+
+脚本会执行 publish、组装 `LiteMind.app`、生成 icns 并做 ad-hoc 签名，产物为 `dist/LiteMind-<版本>-<RID>.zip`。
+
 ### 飞牛服务端
 
 需要 Go 1.22 或更高版本。在项目根目录交叉编译 Linux x86_64 二进制：
@@ -152,7 +183,7 @@ fnpack build
 ## 目录结构
 
 ```text
-client/                 Windows 客户端（Avalonia / .NET 8）
+client/                 Windows / macOS 客户端（Avalonia / .NET 8）
 server/                 飞牛服务端（Go）与网页管理端
 packaging/litemind/     fnOS FPK 打包配置
 docs/screenshots/      README 界面截图
@@ -162,6 +193,15 @@ docker-compose.yml      Docker 一键部署配置
 ```
 
 ## 更新记录
+
+### 2026-12-13 · macOS 客户端 2026.12.12.59
+
+- 新增 macOS 客户端（Intel x64）：LaunchServices 启动 + 文件锁单实例，覆盖层、窗口定位与开机自启均按 macOS 原生方式实现。
+- 客户端平台层抽象为 `IInputService` / `IWindowProbe` / `IOverlay` 与 `PlatformFactory`，Windows 行为不变；找图算法（灰度 + 积分图 + MAE）跨平台复用，仅替换抓屏来源。
+- macOS 侧基于 P/Invoke 实现：`CGDisplayCreateImage` 截屏找图、`CGEvent` 注入键鼠、`CGEventTap` 录制、`CGWindowListCopyWindowInfo` 定位窗口，剪贴板走 `pbcopy` / `pbpaste`。
+- 覆盖层使用 `NSWindow setIgnoresMouseEvents:` + 悬浮层级实现点击穿透，设置前先校验对象类名，避免 Objective-C 异常导致崩溃。
+- 修复 macOS 光标隐藏导致的主线程死循环：`CGDisplayHideCursor` 返回 `CGError`（成功为 0），此前的 `while (>= 0)` 写法会让点击、拖动回放卡死界面。
+- 修复截图区域越界时的坐标错位：搜索区域越过屏幕边缘时，按裁剪块在原请求区域中的相对位置绘制并对其余部分填 0，避免找图在屏幕边缘返回偏移或错误命中。
 
 ### 2026-12-12 · 服务端 0.1.17 / 客户端 2026.12.12.58
 
