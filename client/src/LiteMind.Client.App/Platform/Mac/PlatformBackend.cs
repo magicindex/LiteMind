@@ -177,21 +177,24 @@ internal static class PlatformBackend
             var display = MacNative.CGMainDisplayID();
             if (visible)
             {
-                if (_cursorHidden)
+                // Show 与 Hide 按调用次数成对计数，只在确实由本程序隐藏过时回调一次。
+                if (_cursorHidden && MacNative.CGDisplayShowCursor(display) == 0)
                 {
                     _cursorHidden = false;
-                    MacNative.CGDisplayShowCursor(display);
                 }
+                return;
             }
-            else
+
+            if (_cursorHidden)
             {
-                if (!_cursorHidden)
-                {
-                    _cursorHidden = true;
-                    while (MacNative.CGDisplayHideCursor(display) >= 0)
-                    {
-                    }
-                }
+                return;
+            }
+
+            // CGDisplayHideCursor 返回 CGError（成功为 0），不是「剩余隐藏计数」。
+            // 旧实现沿用 Windows 的 while (>= 0) 写法，而 CGError 恒为非负，主线程会死循环。
+            if (MacNative.CGDisplayHideCursor(display) == 0)
+            {
+                _cursorHidden = true;
             }
         }
         catch
