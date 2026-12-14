@@ -315,13 +315,30 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 #logsBody td { white-space: normal; overflow-wrap: anywhere; word-break: break-word; line-height: 1.6; }
 #logsBody td:first-child, #logsBody td:nth-child(2), #logsBody td:nth-child(3) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* 执行记录表格列多且单元格默认不换行：固定布局 + 按比例分配列宽，
+   保证表格始终落在面板宽度内，与其它页面内容宽度一致，不产生横向滚动条；
+   超长文本以省略号截断，悬浮 title 显示完整内容。 */
+#tab-executions .table-wrap { overflow-x: hidden; }
+#tab-executions table { table-layout: fixed; }
+#tab-executions th, #tab-executions td { overflow: hidden; text-overflow: ellipsis; }
+#tab-executions th:nth-child(1)  { width: 15%; } /* 开始时间 */
+#tab-executions th:nth-child(2)  { width: 17%; } /* 项目 */
+#tab-executions th:nth-child(3)  { width: 14%; } /* 客户端 */
+#tab-executions th:nth-child(4)  { width: 7%;  } /* 来源 */
+#tab-executions th:nth-child(5)  { width: 6%;  } /* 循环 */
+#tab-executions th:nth-child(6)  { width: 10%; } /* 状态 */
+#tab-executions th:nth-child(7)  { width: 18%; } /* 当前执行卡片号 */
+#tab-executions th:nth-child(8)  { width: 7%;  } /* 耗时 */
+#tab-executions th:nth-child(9)  { width: 6%;  } /* 日志 */
+#tab-executions th:nth-child(10) { width: 10%; } /* 操作 */
+
 /* === Tabs 索引标签（等宽，底部指示线，不再是按钮外观） === */
 .tabs { display: flex; flex-wrap: nowrap; gap: 0; padding: 0; margin: 2px 0 14px; border-bottom: 1px solid var(--border); }
 .tab-btn { flex: 1 1 0; min-width: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 10px 8px; border: 0; border-bottom: 2px solid transparent; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
 .tab-btn:hover { color: var(--brand); background: rgba(11,144,95,.05); }
 .tab-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .tab-btn.active { background: rgba(11,144,95,.10); color: var(--brand); border-bottom-color: var(--brand); font-weight: 600; }
-.tab-panel { display: none; }
+.tab-panel { display: none; min-width: 0; }
 .tab-panel.active { display: block; }
 
 /* === 下载按钮 === */
@@ -1778,8 +1795,8 @@ async function loadExecutions() {
         : '';
       tr.innerHTML = `
         <td>${fmtTime(item.startedAt)}</td>
-        <td>${esc(item.projectName || item.projectId || '-')}</td>
-        <td>${esc(item.clientName || item.clientId || '-')}</td>
+        <td title="${esc(item.projectName || item.projectId || '')}">${esc(item.projectName || item.projectId || '-')}</td>
+        <td title="${esc(item.clientName || item.clientId || '')}">${esc(item.clientName || item.clientId || '-')}</td>
           <td>${sourceLabel(item.source)}</td>
         <td>${esc(item.loops || 1)}</td>
         <td><span class="pill ${esc(item.status)}">${executionStatusText(item.status)}</span></td>

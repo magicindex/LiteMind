@@ -6,7 +6,7 @@ dist/*
 !dist/LiteMind-2026.12.14.84-win-x64.exe
 !dist/cyberzero.litemind-0.1.15.fpk
 !dist/LiteMind-2026.12.12.59-osx-x64.zip
-!dist/cyberzero.litemind-0.1.24.fpk
+!dist/cyberzero.litemind-0.1.25.fpk
 
 # 服务端编译产物（Windows / Linux 二进制）
 /server/server.exe
