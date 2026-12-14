@@ -25,6 +25,9 @@
   --c-wait: #d97706;
   --c-home: #0d9488;
   --c-drag: #0891b2;
+  --c-assist: #b45309;
+  --c-input: #4338ca;
+  --c-choice: #be185d;
   --c-other: #64748b;
 }
 :root[data-theme="dark"] {
@@ -44,6 +47,9 @@
   --c-text: #b39bff;
   --c-hotkey: #ef8bff;
   --c-wait: #f0b64b;
+  --c-assist: #fbbf24;
+  --c-input: #a5b4fc;
+  --c-choice: #f9a8d4;
   --c-other: #94a3b8;
 }
 @media (prefers-color-scheme: dark) {
@@ -66,6 +72,9 @@
     --c-wait: #f0b64b;
     --c-home: #5eead4;
     --c-drag: #67e8f9;
+    --c-assist: #fbbf24;
+    --c-input: #a5b4fc;
+    --c-choice: #f9a8d4;
     --c-other: #94a3b8;
   }
 }
@@ -187,6 +196,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
 .p-wait { --accent: var(--c-wait); }
 .p-home { --accent: var(--c-home); }
 .p-drag { --accent: var(--c-drag); }
+.p-assist { --accent: var(--c-assist); }
+.p-input { --accent: var(--c-input); }
+.p-choice { --accent: var(--c-choice); }
 .script-panel {
   min-height: 300px;
   padding: 14px;
@@ -223,6 +235,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shad
 .t-wait { --accent: var(--c-wait); }
 .t-home { --accent: var(--c-home); }
 .t-drag { --accent: var(--c-drag); }
+.t-assist { --accent: var(--c-assist); }
+.t-input { --accent: var(--c-input); }
+.t-choice { --accent: var(--c-choice); }
 .t-other { --accent: var(--c-other); }
 .block.disabled .block-main { opacity: .5; }
 .grip { cursor: grab; color: var(--muted); font-size: 14px; user-select: none; padding: 0 2px; }
@@ -476,6 +491,9 @@ body.locked #projectName { pointer-events: none; opacity: .55; }
       <button class="palette-block p-wait" data-add="wait"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16z"/><path d="M12 8v4l3 2"/></svg>等待</button>
       <button class="palette-block p-home" data-add="home"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16z"/><path d="M12 4v16M4 12h16"/></svg>鼠标归零</button>
       <button class="palette-block p-drag" data-add="drag"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>鼠标拖动</button>
+      <button class="palette-block p-assist" data-add="human_assist"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="7.5" r="3.5"/><path d="M5 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1"/></svg>人工辅助</button>
+      <button class="palette-block p-input" data-add="human_input"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18 10a2.5 2.5 0 0 0-3.5-3.5L4 16.5V20z"/><path d="M14 8l2 2"/></svg>人工输入</button>
+      <button class="palette-block p-choice" data-add="human_choice"><svg class="picon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M4 12h10M4 18h6"/><path d="M16 16l2 2 4-4"/></svg>人工选择</button>
       <span class="hint">点击或拖动积木到脚本；拖动 ⠿ 排序。</span>
     </aside>
     <section class="script-panel">
@@ -580,6 +598,30 @@ const STEP_TYPES = {
       params: { button: 'left', dx: 200, dy: 0, durationMs: 600, path: '' },
       locator: { mode: 'absolute', absolute: { x: 0, y: 0 }, offset: { dx: 0, dy: 0 }, window: { titleRegex: '', className: '', process: '' } },
       timing: { delayMs: 1000, afterMs: 150 }
+    })
+  },
+  human_assist: {
+    make: () => ({
+      type: 'human_assist', name: '人工辅助', enabled: true,
+      params: { prompt: '请人工完成操作后点击「继续」。' },
+      locator: { mode: 'absolute', absolute: { x: 0, y: 0 }, offset: { dx: 0, dy: 0 }, window: { titleRegex: '', className: '', process: '' } },
+      timing: { delayMs: 1000, afterMs: 0 }
+    })
+  },
+  human_input: {
+    make: () => ({
+      type: 'human_input', name: '人工输入', enabled: true,
+      params: { prompt: '请录入内容，点击「继续」后自动粘贴到录入点。', default: '' },
+      locator: { mode: 'absolute', absolute: { x: 0, y: 0 }, offset: { dx: 0, dy: 0 }, window: { titleRegex: '', className: '', process: '' } },
+      timing: { delayMs: 1000, afterMs: 0 }
+    })
+  },
+  human_choice: {
+    make: () => ({
+      type: 'human_choice', name: '人工选择', enabled: true,
+      params: { prompt: '请选择内容，点击「继续」后自动粘贴到录入点。', options: '选项一|选项二' },
+      locator: { mode: 'absolute', absolute: { x: 0, y: 0 }, offset: { dx: 0, dy: 0 }, window: { titleRegex: '', className: '', process: '' } },
+      timing: { delayMs: 1000, afterMs: 0 }
     })
   }
 };
@@ -794,6 +836,29 @@ function blockBody(step, idx) {
     basic += textField(idx, '坐标 Y', 'params.y', getPath(step, 'params.y') ?? 0, { kind: 'int' });
     return common + detailSection('归零位置', basic);
   }
+  if (step.type === 'human_assist') {
+    let basic = textField(idx, '提示内容', 'params.prompt', getPath(step, 'params.prompt') || '', { wide: true, placeholder: '执行到本卡时弹窗显示的人工操作提示' });
+    basic += textField(idx, '坐标 X', 'locator.absolute.x', getPath(step, 'locator.absolute.x') ?? 0, { kind: 'int' });
+    basic += textField(idx, '坐标 Y', 'locator.absolute.y', getPath(step, 'locator.absolute.y') ?? 0, { kind: 'int' });
+    const note = '<div class="detail-note wide">回放时先把光标激活到该坐标，再弹出置顶窗口；人工完成后点「继续」重新锁定键鼠并执行下一张卡片。坐标 (0,0) 视为未设置，只弹窗不移动鼠标。</div>';
+    return common + detailSection('人工辅助', basic + note);
+  }
+  if (step.type === 'human_input') {
+    let basic = textField(idx, '提示内容', 'params.prompt', getPath(step, 'params.prompt') || '', { wide: true, placeholder: '执行到本卡时弹窗显示的人工录入提示' });
+    basic += textField(idx, '预填内容', 'params.default', getPath(step, 'params.default') || '', { wide: true, placeholder: '可留空；弹窗打开时自动填入并选中' });
+    basic += textField(idx, '录入点 X', 'locator.absolute.x', getPath(step, 'locator.absolute.x') ?? 0, { kind: 'int' });
+    basic += textField(idx, '录入点 Y', 'locator.absolute.y', getPath(step, 'locator.absolute.y') ?? 0, { kind: 'int' });
+    const note = '<div class="detail-note wide">回放时先点一下录入点让输入框获得焦点，再弹出置顶窗口；录入完成点「继续」后重新激活录入点并把内容粘贴进去。</div>';
+    return common + detailSection('人工输入', basic + note);
+  }
+  if (step.type === 'human_choice') {
+    let basic = textField(idx, '提示内容', 'params.prompt', getPath(step, 'params.prompt') || '', { wide: true, placeholder: '执行到本卡时弹窗显示的人工选择提示' });
+    basic += textField(idx, '选项内容', 'params.options', getPath(step, 'params.options') || '', { wide: true, placeholder: '多个选项用竖线或换行分隔，如 是|否' });
+    basic += textField(idx, '录入点 X', 'locator.absolute.x', getPath(step, 'locator.absolute.x') ?? 0, { kind: 'int' });
+    basic += textField(idx, '录入点 Y', 'locator.absolute.y', getPath(step, 'locator.absolute.y') ?? 0, { kind: 'int' });
+    const note = '<div class="detail-note wide">与人工输入一致：先激活录入点，弹窗里点选选项后点「继续」，所选内容自动粘贴到录入点。</div>';
+    return common + detailSection('人工选择', basic + note);
+  }
   return common + detailSection('节点数据', `<pre class="block-json wide">${esc(JSON.stringify(step, null, 2))}</pre>`);
 }
 
@@ -846,7 +911,7 @@ function delayEditor(idx, ms) {
 }
 
 function blockMain(step, idx, expanded) {
-  const labels = { click: '单击', text: '文本', hotkey: '快捷键', wait: '等待', mouse_home: '归零', drag: '拖动' };
+  const labels = { click: '单击', text: '文本', hotkey: '快捷键', wait: '等待', mouse_home: '归零', drag: '拖动', human_assist: '人工辅助', human_input: '人工输入', human_choice: '人工选择' };
   // 编号跟随卡片，拖拽不自动改变；只有点击“重编号”才按当前顺序整理。
   if (!state.blockNumbers.has(step)) state.blockNumbers.set(step, state.nextBlockNumber++);
   const blockNumber = state.blockNumbers.get(step);
@@ -875,6 +940,17 @@ function blockMain(step, idx, expanded) {
     html += `<span class="blk-label">时长</span>` + inlineInput(idx, 'params.durationMs', getPath(step, 'params.durationMs') ?? 600, 'int', 'blk-num') + `<span class="blk-label">ms</span>`;
   } else if (step.type === 'mouse_home') {
     html += `<span class="blk-label">归零到</span>` + inlinePoint(idx, 'params.x', 'params.y', getPath(step, 'params.x') ?? 0, getPath(step, 'params.y') ?? 0);
+  } else if (step.type === 'human_assist') {
+    html += `<span class="blk-label">提示</span>` + inlineInput(idx, 'params.prompt', getPath(step, 'params.prompt') || '', 'text', '', '人工操作提示');
+    html += `<span class="blk-label">坐标</span>` + inlinePoint(idx, 'locator.absolute.x', 'locator.absolute.y', getPath(step, 'locator.absolute.x') ?? 0, getPath(step, 'locator.absolute.y') ?? 0);
+  } else if (step.type === 'human_input') {
+    html += `<span class="blk-label">提示</span>` + inlineInput(idx, 'params.prompt', getPath(step, 'params.prompt') || '', 'text', '', '人工录入提示');
+    html += `<span class="blk-label">预填</span>` + inlineInput(idx, 'params.default', getPath(step, 'params.default') || '', 'text', '', '默认内容');
+    html += `<span class="blk-label">坐标</span>` + inlinePoint(idx, 'locator.absolute.x', 'locator.absolute.y', getPath(step, 'locator.absolute.x') ?? 0, getPath(step, 'locator.absolute.y') ?? 0);
+  } else if (step.type === 'human_choice') {
+    html += `<span class="blk-label">提示</span>` + inlineInput(idx, 'params.prompt', getPath(step, 'params.prompt') || '', 'text', '', '人工选择提示');
+    html += `<span class="blk-label">选项</span>` + inlineInput(idx, 'params.options', getPath(step, 'params.options') || '', 'text', 'blk-wide', '选项一|选项二');
+    html += `<span class="blk-label">坐标</span>` + inlinePoint(idx, 'locator.absolute.x', 'locator.absolute.y', getPath(step, 'locator.absolute.x') ?? 0, getPath(step, 'locator.absolute.y') ?? 0);
   } else {
     html += `<span class="blk-label">暂不支持可视化编辑</span>`;
   }
@@ -899,7 +975,9 @@ function blockMain(step, idx, expanded) {
 }
 
 function blockHtml(step, idx, expanded) {
-  const color = step.type === 'mouse_home' ? 't-home' : step.type === 'drag' ? 't-drag' : (['click', 'text', 'hotkey', 'wait'].includes(step.type) ? `t-${step.type}` : 't-other');
+  const color = step.type === 'mouse_home' ? 't-home' : step.type === 'drag' ? 't-drag'
+    : step.type === 'human_assist' ? 't-assist' : step.type === 'human_input' ? 't-input' : step.type === 'human_choice' ? 't-choice'
+    : (['click', 'text', 'hotkey', 'wait'].includes(step.type) ? `t-${step.type}` : 't-other');
   const disabled = step.enabled === false ? ' disabled' : '';
   const detail = expanded ? `<div class="block-detail"><div class="block-body">${blockBody(step, idx)}</div></div>` : '';
   return `<div class="block ${color}${disabled}" data-block="${idx}">

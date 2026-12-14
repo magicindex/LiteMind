@@ -17,8 +17,16 @@ public sealed class WindowsInputService : IInputService
     private Thread? _thread;
     private uint _threadId;
     private volatile bool _recording;
+    /// <summary>人工节点弹窗期间暂停录制：人工自己的键鼠操作不进入流程。</summary>
+    private volatile bool _recordingPaused;
     private volatile bool _pickingClick;
     private volatile bool _mouseLocked;
+    private volatile bool _keyboardLocked;
+    /// <summary>当前快捷键绑定（动作 → 虚拟键 + 修饰键），保存设置后整体替换。</summary>
+    private volatile Dictionary<ShortcutAction, Hotkey> _boundShortcuts = new();
+    /// <summary>同一按键连续触发去抖，避免长按重复插入卡片。</summary>
+    private long _lastShortcutTick;
+    private uint _lastShortcutVk;
     private volatile bool _swallowNextUp;
     private StepDoc? _lastStep;
     private long _lastTick;
@@ -32,6 +40,7 @@ public sealed class WindowsInputService : IInputService
     private DateTime _lastTextWarning = DateTime.MinValue;
     private int _clickDelayMs = 800;
     private long _lastMoveReportTick;
+    private long _slowHookLogTick;
     private int _lastMoveX = int.MinValue;
     private int _lastMoveY = int.MinValue;
 
@@ -55,9 +64,33 @@ public sealed class WindowsInputService : IInputService
     /// 程序通过 SendInput/SetCursorPos 注入的动作带 LLMHF_INJECTED，不受影响。结束或 Esc 停止后解锁。</summary>
     public void SetMouseLock(bool enabled) => _mouseLocked = enabled;
 
+    /// <summary>人工节点继续后锁定物理键盘：吞掉所有非注入的按键，程序注入的按键不受影响，Esc 仍可停止执行。</summary>
+    public void SetKeyboardLock(bool enabled) => _keyboardLocked = enabled;
+
+    public bool KeyboardLocked => _keyboardLocked;
+
+    /// <summary>应用快捷键配置：解析成「虚拟键 + 修饰键」的匹配表，钩子线程只做查表匹配。</summary>
+    public void SetShortcuts(ShortcutSettings shortcuts)
+    {
+        var snapshot = (shortcuts ?? new ShortcutSettings()).Clone();
+        var bound = new Dictionary<ShortcutAction, Hotkey>();
+        foreach (var action in ShortcutCatalog.All)
+        {
+            if (TryParseHotkey(snapshot.Get(action), out var hotkey))
+            {
+                bound[action] = hotkey;
+            }
+        }
+        _boundShortcuts = bound;
+    }
+
     /// <summary>拾取坐标模式下捕获到的下一次鼠标点击位置。</summary>
     public event Action<int, int>? ClickPicked;
     public event Action? ClickPickCancelled;
+    /// <summary>录制中按下插入人工卡片的快捷键后触发：录制已暂停，界面弹窗等人工完成后调用 ResumeRecordingAfterHuman。</summary>
+    public event Action<HumanStepRequest>? HumanStepRecorded;
+    /// <summary>录制中按下「插入文本」快捷键后触发：文本卡片已插入，界面弹窗录入后写回卡片内容。</summary>
+    public event Action<TextStepRequest>? TextStepRecorded;
 
     /// <summary>进入拾取模式：下一次鼠标左键点击的位置通过 ClickPicked 返回，Esc 取消。</summary>
     public void BeginClickPick() => _pickingClick = true;
@@ -99,6 +132,7 @@ public sealed class WindowsInputService : IInputService
             ResetClickDetection();
             _lastTextWarning = DateTime.MinValue;
             _recording = true;
+            _recordingPaused = false;
             if (insertHomeStep)
             {
                 // 勾选“录制前鼠标归零”时，首张卡片固定为鼠标归零节点。
@@ -142,6 +176,7 @@ public sealed class WindowsInputService : IInputService
         lock (_gate)
         {
             _recording = false;
+            _recordingPaused = false;
             _pendingClick = null;
             _pressed.Clear();
             ResetClickDetection();
@@ -210,6 +245,9 @@ public sealed class WindowsInputService : IInputService
 
     private IntPtr MouseHook(int nCode, IntPtr wParam, IntPtr lParam)
     {
+        var hookStarted = Environment.TickCount64;
+        try
+        {
         if (nCode >= 0)
         {
             var data = Marshal.PtrToStructure<Win32.MSLLHOOKSTRUCT>(lParam);
@@ -236,7 +274,7 @@ public sealed class WindowsInputService : IInputService
                     _swallowNextUp = false;
                     return 1;
                 }
-                if (_recording)
+                if (_recording && !_recordingPaused)
                 {
                     if (message == Win32.WM_MOUSEMOVE)
                     {
@@ -253,6 +291,13 @@ public sealed class WindowsInputService : IInputService
                 }
             }
         }
+        }
+        finally
+        {
+            // 低级钩子回调超过系统 LowLevelHooksTimeout（默认 300ms）会被静默摘除，
+            // 表现为录制/热键“突然失效”；超过 150ms 时记一次日志，便于定位。
+            ReportSlowHook("鼠标", hookStarted);
+        }
         return Win32.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
     }
 
@@ -267,16 +312,18 @@ public sealed class WindowsInputService : IInputService
                 var keyDown = message is Win32.WM_KEYDOWN or Win32.WM_SYSKEYDOWN;
                 var keyUp = message is Win32.WM_KEYUP or Win32.WM_SYSKEYUP;
 
-                if (keyDown && data.vkCode == 0x78)
+                if (keyDown)
                 {
-                    ToggleRecordingRequested?.Invoke();
-                    return Win32.CallNextHookEx(_keyHook, nCode, wParam, lParam);
-                }
-                if (keyDown && data.vkCode == 0x79 && StepHotkeyEnabled)
-                {
-                    // F10：积木流程页打开时作为全局步进热键。吞掉按键，避免触发目标程序的菜单。
-                    StepRequested?.Invoke();
-                    return 1;
+                    // 全局快捷键统一走可配置绑定：录制启停、停止、步进、录制中插入人工卡片。
+                    var handled = DispatchShortcut(data.vkCode);
+                    if (handled == 1)
+                    {
+                        return 1;
+                    }
+                    if (handled == 2)
+                    {
+                        return Win32.CallNextHookEx(_keyHook, nCode, wParam, lParam);
+                    }
                 }
                 if (keyDown && data.vkCode == 0x1B && _pickingClick)
                 {
@@ -284,22 +331,14 @@ public sealed class WindowsInputService : IInputService
                     ClickPickCancelled?.Invoke();
                     return 1;
                 }
-                if (keyDown && data.vkCode == 0x1B)
+
+                if (_keyboardLocked)
                 {
-                    // Esc：录制中停止录制，执行中停止执行；空闲时不拦截。
-                    if (_recording)
-                    {
-                        StopRecordingRequested?.Invoke();
-                        return 1;
-                    }
-                    if (ExecutionActive)
-                    {
-                        StopRequested?.Invoke();
-                        return 1;
-                    }
+                    // 人工节点继续后锁定物理键盘：停止执行的快捷键已在上面放行，其余按键全部吞掉。
+                    return 1;
                 }
 
-                if (_recording)
+                if (_recording && !_recordingPaused)
                 {
                     if (keyDown)
                     {
@@ -581,6 +620,25 @@ public sealed class WindowsInputService : IInputService
         ActionReported?.Invoke($"鼠标移动至 ({point.X}, {point.Y})");
     }
 
+    /// <summary>钩子回调耗时监控：Windows 对低级钩子有 LowLevelHooksTimeout（默认 300ms），
+    /// 超时会静默摘除钩子，表现为录制与全局热键“突然全部失效”，这里提前在 150ms 告警。</summary>
+    private void ReportSlowHook(string hook, long started)
+    {
+        var elapsed = Environment.TickCount64 - started;
+        if (elapsed < 150)
+        {
+            return;
+        }
+        var now = Environment.TickCount64;
+        if (now - _slowHookLogTick < 10_000)
+        {
+            return;
+        }
+        _slowHookLogTick = now;
+        Log?.Invoke($"录制{hook}钩子回调耗时 {elapsed}ms，超过 150ms 时 Windows 可能摘除钩子（录制/热键会失效）；"
+            + "请关闭占用 CPU 的程序或降低操作频率。");
+    }
+
     private static bool IsOwnWindow(Win32.POINT point)
     {
         var hwnd = Win32.WindowFromPoint(point);
@@ -598,6 +656,304 @@ public sealed class WindowsInputService : IInputService
         "middle" => "中键",
         _ => "左键"
     };
+
+    /// <summary>快捷键分发：0=未匹配，1=已处理并吞掉按键，2=已处理但放行按键（保持 F9 原有行为）。</summary>
+    private int DispatchShortcut(uint vk)
+    {
+        var bound = _boundShortcuts;
+        foreach (var action in ShortcutCatalog.All)
+        {
+            if (!bound.TryGetValue(action, out var hotkey) || !MatchesHotkey(hotkey, vk))
+            {
+                continue;
+            }
+            var now = Environment.TickCount64;
+            if (vk == _lastShortcutVk && now - _lastShortcutTick < 250)
+            {
+                return 1; // 长按产生的重复按键：吞掉，不重复执行
+            }
+            _lastShortcutVk = vk;
+            _lastShortcutTick = now;
+            return TriggerShortcut(action);
+        }
+        return 0;
+    }
+
+    private int TriggerShortcut(ShortcutAction action)
+    {
+        switch (action)
+        {
+            case ShortcutAction.ToggleRecording:
+                ToggleRecordingRequested?.Invoke();
+                return 2;
+            case ShortcutAction.StopExecution:
+                if (_recording)
+                {
+                    StopRecordingRequested?.Invoke();
+                    return 1;
+                }
+                if (ExecutionActive)
+                {
+                    StopRequested?.Invoke();
+                    return 1;
+                }
+                // 空闲时放行：Esc 仍可关闭弹窗、退出菜单。
+                return 0;
+            case ShortcutAction.StepForward:
+                if (StepHotkeyEnabled)
+                {
+                    StepRequested?.Invoke();
+                    return 1;
+                }
+                return 0;
+            case ShortcutAction.InsertHumanAssist:
+            case ShortcutAction.InsertHumanInput:
+            case ShortcutAction.InsertHumanChoice:
+                if (_recording && !_recordingPaused)
+                {
+                    InsertHumanStep(action);
+                    return 1;
+                }
+                return 0;
+            case ShortcutAction.InsertText:
+                if (_recording && !_recordingPaused)
+                {
+                    InsertTextStep();
+                    return 1;
+                }
+                return 0;
+            default:
+                // 新建录制是主窗口内快捷键，交给界面处理。
+                return 0;
+        }
+    }
+
+    /// <summary>录制过程中按快捷键插入一张人工卡片：记录当前光标坐标作为目标点，并暂停录制等人工操作。</summary>
+    private void InsertHumanStep(ShortcutAction action)
+    {
+        var (type, name, prompt) = action switch
+        {
+            ShortcutAction.InsertHumanInput => ("human_input", "人工输入", "请录入内容，点击「录入完成」后自动粘贴到录入点。"),
+            ShortcutAction.InsertHumanChoice => ("human_choice", "人工选择", "请选择内容，点击「录入完成」后自动粘贴到录入点。"),
+            _ => ("human_assist", "人工辅助", "请人工完成操作后点击「录入完成」继续录制。")
+        };
+        // 用户先点到需要人工处理的坐标再按快捷键：用当前光标位置作为该卡片的目标点。
+        Win32.GetCursorPos(out var cursor);
+        LocatorDoc locator;
+        lock (_gate)
+        {
+            // 刚刚那一下点击只是用来定位光标（人工辅助 / 录入点），把它合并进人工卡片，避免回放时多点一次。
+            var absorbed = TryAbsorbPendingClick(cursor.X, cursor.Y);
+            locator = absorbed?.Locator ?? CreateLocator(new PendingClick(
+                cursor.X,
+                cursor.Y,
+                "left",
+                Environment.TickCount64,
+                WindowsWindowLocator.GetWindowAtPoint(cursor.X, cursor.Y)));
+        }
+        var parameters = new Dictionary<string, JsonElement>
+        {
+            ["prompt"] = JsonSerializer.SerializeToElement(prompt)
+        };
+        var options = Array.Empty<string>();
+        if (type == "human_input")
+        {
+            parameters["default"] = JsonSerializer.SerializeToElement("");
+        }
+        else if (type == "human_choice")
+        {
+            parameters["options"] = JsonSerializer.SerializeToElement("选项一|选项二");
+            options = new[] { "选项一", "选项二" };
+        }
+        var step = new StepDoc
+        {
+            Id = NextId(),
+            Type = type,
+            Name = name,
+            Enabled = true,
+            Locator = locator,
+            Params = parameters,
+            Timing = new TimingDoc { DelayMs = 1000, AfterMs = 0 }
+        };
+        AddStep(step, Environment.TickCount64);
+        // 弹窗期间不录制人工自己的操作，点「录入完成」后再恢复录制。
+        _recordingPaused = true;
+        ActionReported?.Invoke($"已插入「{name}」卡片（{cursor.X}, {cursor.Y}），录制已暂停");
+        HumanStepRecorded?.Invoke(new HumanStepRequest(
+            type,
+            name,
+            prompt,
+            "",
+            options,
+            cursor.X,
+            cursor.Y));
+    }
+
+    /// <summary>人工操作完成：继续录制，从当前时刻重新计算下一张卡片的间隔。</summary>
+    public void ResumeRecordingAfterHuman()
+    {
+        _recordingPaused = false;
+        lock (_gate)
+        {
+            _lastTick = Environment.TickCount64;
+        }
+    }
+
+    /// <summary>录制中按文本快捷键：插入一张待填内容的文本卡片（提交后把内容粘贴到输入点）并暂停录制。</summary>
+    private void InsertTextStep()
+    {
+        Win32.GetCursorPos(out var cursor);
+        LocatorDoc locator;
+        lock (_gate)
+        {
+            var absorbed = TryAbsorbPendingClick(cursor.X, cursor.Y);
+            locator = absorbed?.Locator ?? CreateLocator(new PendingClick(
+                cursor.X,
+                cursor.Y,
+                "left",
+                Environment.TickCount64,
+                WindowsWindowLocator.GetWindowAtPoint(cursor.X, cursor.Y)));
+        }
+        var step = new StepDoc
+        {
+            Id = NextId(),
+            Type = "text",
+            Name = "文本",
+            Enabled = true,
+            Locator = locator,
+            Params = new Dictionary<string, JsonElement>
+            {
+                ["content"] = JsonSerializer.SerializeToElement(""),
+                ["via"] = JsonSerializer.SerializeToElement("paste")
+            },
+            Timing = new TimingDoc { DelayMs = 1000, AfterMs = 0 }
+        };
+        AddStep(step, Environment.TickCount64);
+        _recordingPaused = true;
+        ActionReported?.Invoke($"已插入文本卡片（{cursor.X}, {cursor.Y}），录制已暂停，等待录入内容");
+        TextStepRecorded?.Invoke(new TextStepRequest(step, cursor.X, cursor.Y));
+    }
+
+    /// <summary>移除一张刚插入的录制卡片（文本弹窗被取消时使用）。</summary>
+    public void RemoveRecordedStep(StepDoc step)
+    {
+        lock (_gate)
+        {
+            var index = _steps.IndexOf(step);
+            if (index < 0)
+            {
+                return;
+            }
+            _steps.RemoveAt(index);
+            _lastStep = _steps.Count > 0 ? _steps[^1] : null;
+            _lastTick = Environment.TickCount64;
+            StepCountChanged?.Invoke(_steps.Count);
+        }
+    }
+
+    /// <summary>
+    /// 插入人工卡片前吸收掉刚刚用来定位的那一下点击（3 秒内、落点在光标 8 像素内）。
+    /// 这一下点击只是给人工节点选坐标，不应作为回放时的真实点击。
+    /// </summary>
+    private StepDoc? TryAbsorbPendingClick(int x, int y)
+    {
+        if (_steps.Count == 0)
+        {
+            return null;
+        }
+        var last = _steps[^1];
+        var abs = last.Locator?.Absolute;
+        if (last.Type != "click" || abs == null
+            || Math.Abs(abs.X - x) > 8 || Math.Abs(abs.Y - y) > 8
+            || Environment.TickCount64 - _lastTick > 3000)
+        {
+            return null;
+        }
+        _steps.RemoveAt(_steps.Count - 1);
+        _lastStep = _steps.Count > 0 ? _steps[^1] : null;
+        _lastTick = Environment.TickCount64;
+        StepCountChanged?.Invoke(_steps.Count);
+        return last;
+    }
+
+    private readonly record struct Hotkey(uint Vk, bool Ctrl, bool Shift, bool Alt, bool Win);
+
+    private static bool MatchesHotkey(Hotkey hotkey, uint vk)
+    {
+        if (hotkey.Vk != vk)
+        {
+            return false;
+        }
+        return IsModifierDown(0x11) == hotkey.Ctrl
+               && IsModifierDown(0x10) == hotkey.Shift
+               && IsModifierDown(0x12) == hotkey.Alt
+               && (IsModifierDown(0x5B) || IsModifierDown(0x5C)) == hotkey.Win;
+    }
+
+    private static bool IsModifierDown(int vk) => (Win32.GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    /// <summary>把规范化后的绑定文本解析成虚拟键 + 修饰键。</summary>
+    private static bool TryParseHotkey(string? binding, out Hotkey hotkey)
+    {
+        hotkey = default;
+        if (!ShortcutKeys.TryNormalize(binding, out var normalized, out _))
+        {
+            return false;
+        }
+        var parts = normalized.Split('+');
+        var vk = VkFor(parts[^1]);
+        if (vk == null)
+        {
+            return false;
+        }
+        hotkey = new Hotkey(
+            vk.Value,
+            parts.Contains("Ctrl"),
+            parts.Contains("Shift"),
+            parts.Contains("Alt"),
+            parts.Contains("Win"));
+        return true;
+    }
+
+    private static uint? VkFor(string key)
+    {
+        if (key.Length == 1)
+        {
+            var c = key[0];
+            if (c is >= 'A' and <= 'Z' or >= '0' and <= '9')
+            {
+                return (uint)c;
+            }
+            var scan = Win32.VkKeyScan(c);
+            return scan == -1 ? null : (uint)(scan & 0xFF);
+        }
+        if (key[0] == 'F' && int.TryParse(key[1..], out var number) && number is >= 1 and <= 24)
+        {
+            return (uint)(0x6F + number);
+        }
+        return key switch
+        {
+            "Esc" => 0x1B,
+            "Enter" => 0x0D,
+            "Tab" => 0x09,
+            "Space" => 0x20,
+            "Backspace" => 0x08,
+            "Insert" => 0x2D,
+            "Delete" => 0x2E,
+            "Home" => 0x24,
+            "End" => 0x23,
+            "PageUp" => 0x21,
+            "PageDown" => 0x22,
+            "Up" => 0x26,
+            "Down" => 0x28,
+            "Left" => 0x25,
+            "Right" => 0x27,
+            "CapsLock" => 0x14,
+            "Pause" => 0x13,
+            "PrintScreen" => 0x2C,
+            _ => null
+        };
+    }
 
     private void AddStep(StepDoc step, long eventTick)
     {
@@ -708,7 +1064,9 @@ public sealed class WindowsInputService : IInputService
     public void Dispose()
     {
         _recording = false;
+        _recordingPaused = false;
         _mouseLocked = false;
+        _keyboardLocked = false;
         if (_threadId != 0)
         {
             Win32.PostThreadMessage(_threadId, 0x0012, IntPtr.Zero, IntPtr.Zero);

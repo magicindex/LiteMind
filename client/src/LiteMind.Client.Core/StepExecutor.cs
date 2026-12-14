@@ -2,6 +2,18 @@ using System.Text.Json;
 
 namespace LiteMind.Client.Core;
 
+/// <summary>卡片最终执行异常时的人工确认回调；返回 true 表示继续任务并重试当前卡片，false 表示退出。</summary>
+public delegate Task<bool> StepExceptionHandler(StepDoc step, Exception error, CancellationToken ct);
+
+/// <summary>人工辅助 / 人工输入 / 人工选择节点的回调：弹出置顶窗口等人工操作；返回 null 表示取消，否则返回录入内容（人工辅助返回空串）。</summary>
+public delegate Task<string?> HumanStepHandler(StepDoc step, int index, int total, CancellationToken ct);
+
+/// <summary>录制中按下插入人工卡片的快捷键后抛出：录制已暂停，界面弹窗等人工完成后调用 ResumeRecordingAfterHuman。</summary>
+public sealed record HumanStepRequest(string Type, string Name, string Prompt, string Prefill, IReadOnlyList<string> Options, int X, int Y);
+
+/// <summary>录制中按下「插入文本」快捷键后抛出：文本卡片已插入（内容待填），界面弹窗录入后写回卡片并粘贴到目标点。</summary>
+public sealed record TextStepRequest(StepDoc Step, int X, int Y);
+
 public sealed class StepExecutor
 {
     private readonly IInputBackend _input;
@@ -12,10 +24,20 @@ public sealed class StepExecutor
     private readonly Action<StepDoc>? _onStep;
     private readonly IScreenMatcher? _matcher;
     private readonly bool _findImagePositioning;
+    private readonly StepExceptionHandler? _onException;
+    private readonly HumanStepHandler? _onHuman;
+    private int _currentStepIndex;
+    private int _stepTotal;
     /// <summary>参考图解码缓存：循环执行时同一步骤的 base64 只解码一次。
     /// 以步骤对象本身为键（引用相等），避免步骤 Id 为空时不同步骤互相串用参考图；
     /// 同时记录 base64 长度，参数被替换时自动重新解码。</summary>
     private readonly Dictionary<StepDoc, (byte[] Template, int Base64Length)> _templateCache = new();
+    /// <summary>本次运行内已由人工确认「按原坐标执行」的卡片：跳过找图校正，
+    /// 避免循环任务每次都停在同一张卡片上反复弹人工确认。</summary>
+    private readonly HashSet<StepDoc> _imageCorrectionSkipped = new();
+    /// <summary>运行期找图锚点：同一张卡连续执行（循环任务 / 表格逐行点击）时，
+    /// 上一次命中的位置远比录制坐标更接近本次目标（行消失后下方内容整体上移）。</summary>
+    private readonly Dictionary<StepDoc, (int X, int Y)> _findImageAnchors = new();
 
     public StepExecutor(
         IInputBackend input,
@@ -25,7 +47,9 @@ public sealed class StepExecutor
         Action<string> log,
         Action<StepDoc>? onStep = null,
         IScreenMatcher? matcher = null,
-        bool findImagePositioning = false)
+        bool findImagePositioning = false,
+        StepExceptionHandler? onException = null,
+        HumanStepHandler? onHuman = null)
     {
         _input = input;
         _windows = windows;
@@ -35,23 +59,38 @@ public sealed class StepExecutor
         _onStep = onStep;
         _matcher = matcher;
         _findImagePositioning = findImagePositioning;
+        _onException = onException;
+        _onHuman = onHuman;
     }
 
     public async Task RunAsync(ProjectDoc project, CancellationToken ct)
     {
         _log($"开始执行「{project.Name}」，共 {project.Steps.Count} 个节点");
-        foreach (var step in project.Steps)
+        // 注意：人工确认状态与找图锚点只在执行器实例内累积，不在每轮 RunAsync 开头清空。
+        // 循环任务由同一个执行器重复调用 RunAsync，锚点（上一行命中位置）正是下一轮最有用的先验；
+        // 每次全新执行都会新建执行器，实例销毁时状态自然重置。
+        _stepTotal = project.Steps.Count;
+        for (var index = 0; index < project.Steps.Count; index++)
         {
+            var step = project.Steps[index];
+            _currentStepIndex = index + 1;
             ct.ThrowIfCancellationRequested();
             if (!step.Enabled)
             {
-                _log($"[跳过] {step.Name}（已禁用）");
+                LogStep(step, $"[跳过] {step.Name}（已禁用）");
                 continue;
             }
             _onStep?.Invoke(step);
+            LogStep(step, $"[开始] {step.Name}");
             await ExecuteWithRetryAsync(step, ct);
         }
         _log("执行完成");
+    }
+
+    /// <summary>节点日志统一带卡片号，服务端执行记录据此显示当前卡片号与执行命令。</summary>
+    private void LogStep(StepDoc step, string message)
+    {
+        _log($"[卡片 {_currentStepIndex}/{_stepTotal}] {message}");
     }
 
     private async Task ExecuteWithRetryAsync(StepDoc step, CancellationToken ct)
@@ -72,15 +111,43 @@ public sealed class StepExecutor
             {
                 if (attempt >= maxRetry)
                 {
+                    if (_onException != null)
+                    {
+                        LogStep(step, $"[异常] {step.Name}：{ex.Message}，任务已暂停，等待人工判断");
+                        var resume = await _onException(step, ex, ct);
+                        ct.ThrowIfCancellationRequested();
+                        if (resume)
+                        {
+                            // 找图类异常（置信度不足 / 无候选 / 参考图无效）：人工确认后直接按原坐标执行，
+                            // 并在本次运行内不再对该卡片找图，否则每次重试都会在同一处再次暂停。
+                            if (ex.Message.StartsWith("找图", StringComparison.Ordinal))
+                            {
+                                _imageCorrectionSkipped.Add(step);
+                                LogStep(step, "[人工确认] 本次运行该卡片不再找图校正，按录制坐标执行");
+                            }
+                            else
+                            {
+                                LogStep(step, "[人工确认] 继续任务，重试当前卡片");
+                            }
+                            // 从第一轮重试计数重新开始；再次失败仍会暂停并询问。
+                            attempt = -1;
+                            continue;
+                        }
+                        LogStep(step, "[人工确认] 退出任务");
+                        // 人工选择退出：直接结束本次执行，绝不按 OnError 配置继续往下跑，
+                        // 否则复核弹窗已经解锁的鼠标会在无人值守状态下影响后续卡片。
+                        // 保留原始异常信息（例如「找图…」），便于在服务端记录里定位问题。
+                        throw new InvalidOperationException(ex.Message, ex);
+                    }
                     if (string.Equals(step.OnError?.Action, "continue", StringComparison.OrdinalIgnoreCase))
                     {
-                        _log($"[失败] {step.Name}：{ex.Message}，按配置继续");
+                        LogStep(step, $"[失败] {step.Name}：{ex.Message}，按配置继续");
                         return;
                     }
-                    throw new InvalidOperationException($"节点「{step.Name}」执行失败：{ex.Message}", ex);
+                    throw new InvalidOperationException($"卡片 {_currentStepIndex}/{_stepTotal}「{step.Name}」执行失败：{ex.Message}", ex);
                 }
                 var interval = Math.Max(0, step.OnError?.IntervalMs ?? 500);
-                _log($"[重试] {step.Name}：{ex.Message}，{interval}ms 后重试");
+                LogStep(step, $"[重试] {step.Name}：{ex.Message}，{interval}ms 后重试");
                 await Task.Delay(interval, ct);
             }
         }
@@ -92,7 +159,7 @@ public sealed class StepExecutor
         // 延时 1 秒及以内静默等待、不显示黄圈。鼠标类节点（click/drag）在移动到目标坐标后再等待；
         // 点击播放一次收缩圆；拖动按下出现常驻圆圈、跟随光标、松开收缩消失。
         var preDelayMs = Math.Max(0, step.Timing?.DelayMs ?? 0);
-        if (step.Type is not ("click" or "drag"))
+        if (step.Type is not ("click" or "drag" or "human_assist" or "human_input" or "human_choice"))
         {
             var (cx, cy) = _input.GetCursorPosition();
             await WaitDelayAsync(cx, cy, preDelayMs, ct);
@@ -103,7 +170,7 @@ public sealed class StepExecutor
             case "click":
             {
                 var (x, y) = ResolvePoint(step);
-                var (corrected, cx, cy) = CorrectByTemplate(step, x, y);
+                var (corrected, cx, cy) = await CorrectByTemplateAsync(step, x, y, ct);
                 if (corrected)
                 {
                     x = cx;
@@ -115,7 +182,7 @@ public sealed class StepExecutor
                 ct.ThrowIfCancellationRequested();
                 _input.Click(GetString(step.Params, "button", "left"), Math.Max(1, GetInt(step.Params, "clicks", 1)));
                 _ = _overlay.ShowClickAsync(x, y, ct);
-                _log($"[点击] {step.Name} ({x}, {y})");
+                LogStep(step, $"[点击] {step.Name} ({x}, {y})");
                 break;
             }
             case "text":
@@ -129,8 +196,15 @@ public sealed class StepExecutor
                 }
                 if (string.IsNullOrEmpty(text))
                 {
-                    _log($"[跳过] {step.Name}：文本为空");
+                    LogStep(step, $"[跳过] {step.Name}：文本为空");
                     break;
+                }
+                // 手动录入的文本卡片带目标坐标：先点击输入点激活，再粘贴/输入。
+                if (step.Locator?.Absolute is { } target && (target.X != 0 || target.Y != 0))
+                {
+                    await MoveMouseAsync(target.X, target.Y, ct);
+                    _input.Click("left", 1);
+                    await Task.Delay(150, ct);
                 }
                 if (string.Equals(via, "paste", StringComparison.OrdinalIgnoreCase))
                 {
@@ -149,7 +223,7 @@ public sealed class StepExecutor
                 {
                     _input.SendText(text);
                 }
-                _log($"[文本] {step.Name}");
+                LogStep(step, $"[文本] {step.Name}");
                 break;
             }
             case "hotkey":
@@ -157,24 +231,24 @@ public sealed class StepExecutor
                 var keys = GetKeys(step.Params);
                 if (keys.Count == 0)
                 {
-                    _log($"[跳过] {step.Name}：未配置按键");
+                    LogStep(step, $"[跳过] {step.Name}：未配置按键");
                     break;
                 }
                 if (keys.All(IsModifierKey))
                 {
-                    _log($"[跳过] {step.Name}：仅包含修饰键");
+                    LogStep(step, $"[跳过] {step.Name}：仅包含修饰键");
                     break;
                 }
                 _overlay.ShowKeyHint(FormatKeyHint(keys), position: KeyHintPosition.NearCursor);
                 _input.KeyCombo(keys);
-                _log($"[快捷键] {string.Join("+", keys)}");
+                LogStep(step, $"[快捷键] {string.Join("+", keys)}");
                 break;
             }
             case "wait":
             {
                 var ms = Math.Max(0, GetInt(step.Params, "ms", 500));
                 await Task.Delay(ms, ct);
-                _log($"[等待] {ms}ms");
+                LogStep(step, $"[等待] {ms}ms");
                 break;
             }
             case "drag":
@@ -202,7 +276,7 @@ public sealed class StepExecutor
                     points.Add((x + dx, y + dy));
                 }
                 // 用起点参考图校正整条拖动路径：起点对位后，所有路径点整体平移相同偏移量。
-                var (corrected, cx, cy) = CorrectByTemplate(step, x, y);
+                var (corrected, cx, cy) = await CorrectByTemplateAsync(step, x, y, ct);
                 if (corrected)
                 {
                     var ddx = cx - x;
@@ -229,7 +303,7 @@ public sealed class StepExecutor
                     _overlay.EndCursorArrow();  // 到点恢复默认角度
                     _overlay.EndDragVisual();   // 鼠标松开：圆圈收缩消失
                 }
-                _log($"[拖动] {step.Name} ({x}, {y}) → ({points[^1].X}, {points[^1].Y})，{duration}ms");
+                LogStep(step, $"[拖动] {step.Name} ({x}, {y}) → ({points[^1].X}, {points[^1].Y})，{duration}ms");
                 break;
             }
             case "mouse_home":
@@ -237,11 +311,74 @@ public sealed class StepExecutor
                 var x = GetInt(step.Params, "x", 0);
                 var y = GetInt(step.Params, "y", 0);
                 await MoveMouseAsync(x, y, ct);
-                _log($"[归零] 鼠标移动到 ({x}, {y})");
+                LogStep(step, $"[归零] 鼠标移动到 ({x}, {y})");
+                break;
+            }
+            case "human_assist":
+            case "human_input":
+            case "human_choice":
+            {
+                var label = HumanLabel(step.Type);
+                if (_onHuman == null)
+                {
+                    LogStep(step, $"[跳过] {step.Name}：当前环境不支持人工节点");
+                    break;
+                }
+                // 人工输入 / 人工选择要把弹窗内容粘贴进录入点，人工辅助只需把光标激活到目标位置。
+                var isInput = step.Type is "human_input" or "human_choice";
+                // 未配置坐标（或新建卡片还是 0,0 占位）时只弹窗，不移动 / 点击鼠标。
+                var abs = step.Locator?.Absolute;
+                var hasPoint = abs != null && (abs.X != 0 || abs.Y != 0);
+                var (x, y) = ResolvePoint(step);
+                if (hasPoint)
+                {
+                    await MoveMouseAsync(x, y, ct);
+                    await WaitDelayAsync(x, y, preDelayMs, ct);
+                    ct.ThrowIfCancellationRequested();
+                    if (isInput)
+                    {
+                        // 先点一下录入点，让输入框获得焦点后再弹窗。
+                        _input.Click("left", 1);
+                        await Task.Delay(150, ct);
+                    }
+                }
+                else
+                {
+                    var (cx, cy) = _input.GetCursorPosition();
+                    await WaitDelayAsync(cx, cy, preDelayMs, ct);
+                }
+
+                LogStep(step, $"[{label}] {step.Name}：已暂停，等待人工操作" + (hasPoint ? $"（{x}, {y}）" : ""));
+                var value = await _onHuman(step, _currentStepIndex, _stepTotal, ct);
+                ct.ThrowIfCancellationRequested();
+                if (value == null)
+                {
+                    LogStep(step, $"[{label}] 人工操作已取消");
+                    throw new OperationCanceledException("人工节点已取消，本次执行已停止");
+                }
+                if (isInput && value.Length > 0 && hasPoint)
+                {
+                    // 人工录入完成：重新激活录入点，把弹窗内容粘贴进去。
+                    await MoveMouseAsync(x, y, ct);
+                    _input.Click("left", 1);
+                    await Task.Delay(150, ct);
+                    var old = _input.GetClipboardText();
+                    _input.SetClipboardText(value);
+                    await Task.Delay(120, ct);
+                    _overlay.ShowKeyHint("Ctrl+V", position: KeyHintPosition.NearCursor);
+                    _input.KeyCombo(new[] { "ctrl", "v" });
+                    await Task.Delay(200, ct);
+                    if (old != null)
+                    {
+                        _input.SetClipboardText(old);
+                    }
+                    LogStep(step, $"[{label}] 已粘贴录入内容到 ({x}, {y})");
+                }
+                LogStep(step, $"[{label}] 人工操作完成，继续执行下一张卡片");
                 break;
             }
             default:
-                _log($"[跳过] {step.Name}：暂不支持节点类型 {step.Type}");
+                LogStep(step, $"[跳过] {step.Name}：暂不支持节点类型 {step.Type}");
                 break;
         }
 
@@ -328,17 +465,32 @@ public sealed class StepExecutor
 
     /// <summary>
     /// 用录制时的参考图在目标坐标附近搜索真实按钮位置，校正落点。
-    /// 搜索半径 150px 覆盖弹窗位置小幅移动；固定尺度匹配（见 WindowsScreenMatcher），
-    /// 阈值 40 以内均视为有效命中（灰度平均差 ≤ 40/像素）。
+    /// Score 是 ZNCC 相似度分数（0 完全一致 / 12 以内可靠 / 32 以上不可用）。
+    /// 普通模式接受 32 以内并保留原坐标兜底；高精度模式只接受 12 以内，
+    /// 多个相似目标、疑似误配、无候选或参考图无效都会抛出异常，进入人工确认而不是盲点。
     /// </summary>
-    private (bool Corrected, int X, int Y) CorrectByTemplate(StepDoc step, int x, int y)
+    private async Task<(bool Corrected, int X, int Y)> CorrectByTemplateAsync(StepDoc step, int x, int y, CancellationToken ct)
     {
         var templateBase64 = GetString(step.Params, "template", "");
         var templateWidth = GetInt(step.Params, "templateW", 0);
         var templateHeight = GetInt(step.Params, "templateH", 0);
+        // 模板尺寸来自工程 JSON（可能由服务端下发或导入）：限制在合理范围内，
+        // 避免超大 / 负值尺寸在后续乘法里溢出或申请 GB 级数组导致进程崩溃。
+        if (templateWidth > 512 || templateHeight > 512
+            || (long)templateWidth * templateHeight > 1 << 20)
+        {
+            templateWidth = 0;
+            templateHeight = 0;
+        }
         if (_matcher == null || !FindImageEnabled(step)
             || templateBase64.Length == 0 || templateWidth <= 0 || templateHeight <= 0)
         {
+            return (false, x, y);
+        }
+        // 人工已确认按原坐标执行：本次运行跳过找图，避免循环时反复暂停。
+        if (_imageCorrectionSkipped.Contains(step))
+        {
+            LogStep(step, $"[找图] {step.Name} 已人工确认，按原坐标 ({x},{y}) 执行");
             return (false, x, y);
         }
         try
@@ -354,31 +506,97 @@ public sealed class StepExecutor
             // 半径 300：实测弹窗位移常超过 150（旧日志里校正距离正好卡在 ±150 边界，
             // 说明真实按钮被搜索窗口裁掉了）；固定尺度下用积分图做边缘门控，扩大半径开销可控。
             const int searchRadius = 300;
-            const double acceptThreshold = 45.0;
-            var hit = _matcher.Match(template, templateWidth, templateHeight, x, y, searchRadius);
+            const double acceptThreshold = 32.0;
+            const double highPrecisionThreshold = 12.0;
+            var hit = await Task.Run(
+                () => FindTemplate(template, templateWidth, templateHeight, step, x, y, searchRadius, acceptThreshold),
+                ct);
             if (hit != null && hit.Score <= acceptThreshold)
             {
+                // 多个几乎同样相似的位置：不再「谁分高谁」，高精度模式下直接交给人工确认。
+                if (_onException != null && hit.Ambiguous)
+                {
+                    throw new InvalidOperationException(
+                        $"找图存在多个相似目标：候选 ({hit.X},{hit.Y}) 分数 {hit.Score:0.0}，" +
+                        $"另一候选 ({hit.SecondX},{hit.SecondY}) 分数 {hit.SecondScore:0.0}；" +
+                        "已禁止原坐标兜底，请人工确认目标");
+                }
+                if (_onException != null && hit.Score > highPrecisionThreshold)
+                {
+                    throw new InvalidOperationException(
+                        $"找图置信度不足：候选位置 ({hit.X},{hit.Y}) 分数 {hit.Score:0.0}（尺度 {hit.Scale:0.00}），" +
+                        $"超过高精度阈值 {highPrecisionThreshold:0}；已禁止原坐标兜底，请人工确认目标");
+                }
+                if (hit.Ambiguous)
+                {
+                    LogStep(step, $"[找图] {step.Name} 存在多个相似目标，已按最近的候选 ({hit.X},{hit.Y})，" +
+                        $"另一候选 ({hit.SecondX},{hit.SecondY}) 分数 {hit.SecondScore:0.0}");
+                }
                 if (Math.Abs(hit.X - x) + Math.Abs(hit.Y - y) > 3)
                 {
-                    _log($"[找图] {step.Name} 已校正偏移 ({x},{y}) → ({hit.X},{hit.Y})，误差 {hit.Score:0.0}");
+                    LogStep(step, $"[找图] {step.Name} 已校正偏移 ({x},{y}) → ({hit.X},{hit.Y})，" +
+                        $"分数 {hit.Score:0.0}，尺度 {hit.Scale:0.00}");
                 }
+                // 记住本次命中位置：下一轮（下一行）从它出发搜索，比录制坐标准得多。
+                _findImageAnchors[step] = (hit.X, hit.Y);
                 return (true, hit.X, hit.Y);
+            }
+
+            var reason = hit != null
+                ? $"最佳候选分数 {hit.Score:0.0} 超过阈值 {acceptThreshold:0}"
+                : "参考图特征不足、无候选或截屏失败";
+            if (_onException != null)
+            {
+                throw new InvalidOperationException($"找图无法确认目标：{reason}；已禁止原坐标兜底，请人工确认目标");
             }
             if (hit != null)
             {
-                _log($"[找图] {step.Name} 未找到足够相似的按钮（误差 {hit.Score:0.0}），使用原坐标");
+                LogStep(step, $"[找图] {step.Name} 未找到足够相似的按钮（分数 {hit.Score:0.0}），使用原坐标");
             }
             else
             {
                 // 模板无足够边缘（纯色块）或搜索区内没有结构相近的候选，无法校正。
-                _log($"[找图] {step.Name} 参考图特征不足或无候选，使用原坐标 ({x},{y})");
+                LogStep(step, $"[找图] {step.Name} 参考图特征不足或无候选，使用原坐标 ({x},{y})");
             }
         }
-        catch (FormatException)
+        catch (FormatException ex)
         {
-            // 参考图数据无效时按原坐标执行。
+            if (_onException != null)
+            {
+                throw new InvalidOperationException("找图参考图数据无效；已禁止原坐标兜底，请人工确认目标", ex);
+            }
+            // 普通模式下参考图数据无效时按原坐标执行。
         }
         return (false, x, y);
+    }
+
+    /// <summary>
+    /// 找图搜索：优先以「运行期锚点」（同一张卡上一次命中的位置）为中心，其次才是录制坐标。
+    /// 表格逐行点击时行会消失、下方内容整体上移，录制坐标很快失效，而上一行命中点正好是
+    /// 下一行按钮的新位置；锚点附近找不到可靠目标（窗口被移动、列表整体滚动过远）时，
+    /// 自动回退到录制坐标重新搜索，两边取分数更好的结果。
+    /// </summary>
+    private MatchResult? FindTemplate(byte[] template, int templateWidth, int templateHeight,
+        StepDoc step, int recordedX, int recordedY, int radius, double acceptThreshold)
+    {
+        if (!_findImageAnchors.TryGetValue(step, out var anchor)
+            || (anchor.X == recordedX && anchor.Y == recordedY))
+        {
+            return _matcher!.Match(template, templateWidth, templateHeight, recordedX, recordedY, radius);
+        }
+
+        var hit = _matcher!.Match(template, templateWidth, templateHeight, anchor.X, anchor.Y, radius);
+        if (hit != null && hit.Score <= acceptThreshold)
+        {
+            return hit;
+        }
+        var retry = _matcher.Match(template, templateWidth, templateHeight, recordedX, recordedY, radius);
+        if (retry != null && (hit == null || retry.Score < hit.Score))
+        {
+            LogStep(step, $"[找图] {step.Name} 锚点 ({anchor.X},{anchor.Y}) 附近无可靠匹配，已回退到录制坐标 ({recordedX},{recordedY}) 重新搜索");
+            return retry;
+        }
+        return hit;
     }
 
     private (int X, int Y) ResolvePoint(StepDoc step)
@@ -410,11 +628,18 @@ public sealed class StepExecutor
             }
             if (string.Equals(locator.Mode, "window", StringComparison.OrdinalIgnoreCase))
             {
-                _log($"[警告] 未找到窗口「{window.TitleRegex}」，回退绝对坐标 ({x}, {y})");
+                LogStep(step, $"[警告] 未找到窗口「{window.TitleRegex}」，回退绝对坐标 ({x}, {y})");
             }
         }
         return (x, y);
     }
+
+    private static string HumanLabel(string type) => type switch
+    {
+        "human_input" => "人工输入",
+        "human_choice" => "人工选择",
+        _ => "人工辅助"
+    };
 
     private static string GetString(Dictionary<string, JsonElement>? data, string key, string fallback)
     {

@@ -272,6 +272,15 @@ internal static class MacNative
     [DllImport(ObjC)]
     public static extern IntPtr sel_registerName(string name);
 
+    [DllImport(ObjC)]
+    public static extern IntPtr objc_getClass(string name);
+
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    public static extern IntPtr objc_msgSend(IntPtr receiver, IntPtr selector);
+
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    public static extern IntPtr objc_msgSend_ulong(IntPtr receiver, IntPtr selector, nuint value);
+
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
     public static extern void objc_msgSend_byte(IntPtr receiver, IntPtr selector, byte value);
 

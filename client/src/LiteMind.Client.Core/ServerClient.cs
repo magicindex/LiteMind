@@ -114,19 +114,28 @@ public sealed class ServerClient : IDisposable
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/api/client/heartbeat");
         req.Headers.TryAddWithoutValidation("X-Client-Token", Token);
-        // 远程任务执行中：随心跳上报当前循环与正在执行的步骤，供管理端项目卡片实时显示。
+        var activity = ClientActivity.State;
+        var activityDetail = ClientActivity.Detail;
+        // 每次心跳都带上终端活动状态（闲置 / 自动化任务中 / 人工任务中），终端页据此展示。
         // status 留空，不改变 Assignment 状态机（accepted → done/canceled 仍由 ack 完成）。
-        if (!string.IsNullOrEmpty(assignmentId))
+        object payload;
+        if (string.IsNullOrEmpty(assignmentId))
         {
-            var payload = new
+            payload = new { activity, activityDetail };
+        }
+        else
+        {
+            payload = new
             {
                 progress = new[]
                 {
                     new { assignmentId, currentLoop, status = "", currentStep = currentStep ?? "" }
-                }
+                },
+                activity,
+                activityDetail
             };
-            req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         }
+        req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         using var res = await _http.SendAsync(req, ct);
         await EnsureSuccessAsync(res, ct);
         var body = await res.Content.ReadFromJsonAsync<HeartbeatResponse>(JsonOptions, ct);
@@ -230,6 +239,17 @@ public sealed class ServerClient : IDisposable
         using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/api/client/executions/" + Uri.EscapeDataString(id) + "/logs")
         {
             Content = JsonBody(new { logs })
+        };
+        req.Headers.TryAddWithoutValidation("X-Client-Token", Token);
+        using var res = await _http.SendAsync(req, ct);
+        await EnsureSuccessAsync(res, ct);
+    }
+
+    public async Task UpdateExecutionStatusAsync(string id, string status, string? error, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/api/client/executions/" + Uri.EscapeDataString(id) + "/status")
+        {
+            Content = JsonBody(new { status, error })
         };
         req.Headers.TryAddWithoutValidation("X-Client-Token", Token);
         using var res = await _http.SendAsync(req, ct);

@@ -140,6 +140,20 @@
                           Content="开机自启"
                           VerticalAlignment="Center"
                           Click="OnAutoStartClick" />
+                <Button Content="快捷键"
+                        ToolTip.Tip="打开全局快捷键设置：自定义软件所有快捷键，自动检测按键冲突"
+                        FontSize="12"
+                        MinHeight="30"
+                        Padding="12,4"
+                        VerticalAlignment="Center"
+                        Click="OnShortcutsClick">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Path Data="M5,5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M8 10h.01 M12 10h.01 M16 10h.01 M7 14h10"
+                              Stroke="#21322A" StrokeThickness="1.6"
+                              Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center" />
+                        <TextBlock Text="快捷键" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
                 <Button Content="收起"
                         ToolTip.Tip="缩放到屏幕右下角 mini 模式"
                         FontSize="12"
@@ -209,7 +223,8 @@
                 <Grid RowDefinitions="Auto,Auto,*,Auto">
                     <StackPanel>
                         <TextBlock Text="录制与执行" FontSize="15" FontWeight="SemiBold" Foreground="#14201A" />
-                        <TextBlock Text="F9 开始 / 停止录制，Esc 停止录制 / 停止执行，N 新建录制"
+                        <TextBlock x:Name="ShortcutHintText"
+                                   Text="F9 开始 / 停止录制，Esc 停止录制 / 停止执行，Ctrl+N 新建录制；录制中 F2 / F3 / F4 插入人工卡片，F6 录入文本"
                                    FontSize="12" Foreground="#849389" Margin="0,2,0,0" />
                     </StackPanel>
 
@@ -234,18 +249,18 @@
                                     <Path Data="M6,6 H18 V18 H6 Z"
                                           Stroke="#C0392B" StrokeThickness="1.8"
                                           Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" />
-                                    <TextBlock Text="停止录制 (Esc)" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="StopRecordText" Text="停止录制 (Esc)" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                             <Button x:Name="ClearButton"
                                     MinWidth="118"
-                                    ToolTip.Tip="清除上一次未保存的录制，重新开始录制（快捷键 N）"
+                                    ToolTip.Tip="清除上一次未保存的录制，重新开始录制（快捷键 Ctrl+N）"
                                     Click="OnClearRecordingClick">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <Path Data="M5,7 H19 M9,7 V4 H15 V7 M7,7 V20 H17 V7 M10,11 V16 M14,11 V16"
                                           Stroke="#21322A" StrokeThickness="1.6"
                                           Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center" />
-                                    <TextBlock Text="新建录制 (N)" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="NewRecordingText" Text="新建录制 (Ctrl+N)" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </StackPanel>
@@ -282,27 +297,35 @@
                              FontSize="12"
                              Foreground="#3E4E46" />
 
-                    <StackPanel Grid.Row="3" Margin="0,12,0,0" Orientation="Horizontal" Spacing="8">
+                    <WrapPanel Grid.Row="3" Margin="0,12,0,0" Orientation="Horizontal">
                         <CheckBox x:Name="HomeBeforeRecordBox"
                                   Content="录制前鼠标归零"
                                   ToolTip.Tip="勾选后，每次开始录制的第一张卡片为鼠标归零，之后再按操作顺序录制"
                                   FontSize="12"
                                   Foreground="#66756D"
+                                  Margin="0,0,12,0"
                                   IsChecked="False" />
                         <CheckBox x:Name="FindImagePositioningBox"
                                   Content="找图定位"
                                   ToolTip.Tip="不勾选=高精度定位，严格按录制/校准坐标点击；勾选=找图定位，用录制参考模板在目标附近搜索真实按钮位置校正偏移，可应对窗口位移与缩放变化"
                                   FontSize="12"
                                   Foreground="#66756D"
+                                  Margin="0,0,12,0"
                                   Click="OnFindImagePositioningClick" />
                         <CheckBox x:Name="AutoAcceptBox"
                                   Content="自动接受任务"
                                   ToolTip.Tip="勾选后，收到服务器下发的任务将倒计时 10 秒自动开始执行；倒计时内可在弹窗点「忽略」或按 Esc 取消。默认关闭。"
                                   FontSize="12"
                                   Foreground="#66756D"
-                                  Margin="16,0,0,0"
+                                  Margin="0,0,12,0"
                                   Click="OnAutoAcceptClick" />
-                    </StackPanel>
+                        <CheckBox x:Name="HighPrecisionTaskBox"
+                                  Content="高精度任务"
+                                  ToolTip.Tip="勾选后，任何卡片执行异常都会立即暂停任务并弹窗，等待人工判断：继续任务（重试当前卡片）或退出任务。默认关闭。"
+                                  FontSize="12"
+                                  Foreground="#66756D"
+                                  Click="OnHighPrecisionTaskClick" />
+                    </WrapPanel>
                 </Grid>
             </Border>
 

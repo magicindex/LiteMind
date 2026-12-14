@@ -28,9 +28,15 @@ public sealed class ClientSettings
     /// 为 true 时弹窗显示 10 秒倒计时，倒计时结束自动按服务器项目数据开始执行，倒计时内可点「忽略」或按 Esc 取消。</summary>
     public bool AutoAcceptTasks { get; set; } = false;
 
+    /// <summary>高精度任务：默认关闭。开启后任何卡片执行异常都会暂停任务并弹窗，
+    /// 由人工选择继续（重试当前卡片）或退出；不自动跳过异常。</summary>
+    public bool HighPrecisionTask { get; set; } = false;
+
+    /// <summary>全局快捷键配置：录制启停、停止执行、步进、录制中插入人工卡片等，可在快捷键设置页自定义。</summary>
+    public ShortcutSettings Shortcuts { get; set; } = new();
+
     /// <summary>上次关闭或拖动结束时的窗口左上角 X（屏幕像素）；为 null 表示没有记录，启动时居中显示。</summary>
     public int? WindowLeft { get; set; }
-
     /// <summary>上次关闭或拖动结束时的窗口左上角 Y（屏幕像素）；为 null 表示没有记录，启动时居中显示。</summary>
     public int? WindowTop { get; set; }
 }
@@ -53,7 +59,10 @@ public static class SettingsStore
                 return new ClientSettings();
             }
             var json = File.ReadAllText(FilePath);
-            return JsonSerializer.Deserialize<ClientSettings>(json) ?? new ClientSettings();
+            var settings = JsonSerializer.Deserialize<ClientSettings>(json) ?? new ClientSettings();
+            settings.Shortcuts ??= new ShortcutSettings();
+            settings.Shortcuts.Normalize();
+            return settings;
         }
         catch
         {

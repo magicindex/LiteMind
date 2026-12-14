@@ -6,6 +6,7 @@ namespace LiteMind.Client.App.Platform.Windows;
 
 public sealed class WindowsWindowLocator : IWindowProbe
 {
+    private static readonly Dictionary<uint, (string Name, long Tick)> ProcessNameCache = new();
     public WindowInfo? Find(WindowQuery query)
     {
         if (string.IsNullOrWhiteSpace(query.Title)
@@ -69,15 +70,7 @@ public sealed class WindowsWindowLocator : IWindowProbe
         Win32.GetClassName(hwnd, className, className.Capacity);
         Win32.GetWindowThreadProcessId(hwnd, out var pid);
 
-        var process = "";
-        try
-        {
-            process = pid == 0 ? "" : Process.GetProcessById((int)pid).ProcessName;
-        }
-        catch
-        {
-            // 进程可能已退出，忽略。
-        }
+        var process = ProcessNameOf(pid);
 
         return new WindowInfo(
             hwnd,
@@ -88,6 +81,45 @@ public sealed class WindowsWindowLocator : IWindowProbe
             title.ToString(),
             className.ToString(),
             process);
+    }
+
+    /// <summary>
+    /// pid → 进程名缓存（60 秒过期）：GetProcessById 每次要几毫秒，而窗口枚举 / 录制时的鼠标钩子
+    /// 会反复查询同一个 pid；缓存后钩子回调与执行期窗口探测都明显更快。
+    /// </summary>
+    private static string ProcessNameOf(uint pid)
+    {
+        if (pid == 0)
+        {
+            return "";
+        }
+        var now = Environment.TickCount64;
+        lock (ProcessNameCache)
+        {
+            if (ProcessNameCache.TryGetValue(pid, out var cached) && now - cached.Tick < 60_000)
+            {
+                return cached.Name;
+            }
+        }
+        var name = "";
+        try
+        {
+            name = Process.GetProcessById((int)pid).ProcessName;
+        }
+        catch
+        {
+            // 进程可能已退出，忽略。
+        }
+        lock (ProcessNameCache)
+        {
+            if (ProcessNameCache.Count > 512)
+            {
+                // 长跑客户端防止缓存无限增长。
+                ProcessNameCache.Clear();
+            }
+            ProcessNameCache[pid] = (name, now);
+        }
+        return name;
     }
 
     private static bool Matches(WindowQuery query, WindowInfo info)

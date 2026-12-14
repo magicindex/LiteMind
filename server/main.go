@@ -27,7 +27,7 @@ import (
 
 var (
 	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.15" 注入
-	appVersion   = "0.1.17"
+	appVersion   = "0.1.24"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"
@@ -87,6 +87,10 @@ type Client struct {
 	LastIP    string    `json:"lastIp"`
 	CreatedAt time.Time `json:"createdAt"`
 	LastSeen  time.Time `json:"lastSeen"`
+	// Activity 由客户端心跳上报：idle 闲置 / automation 自动化任务中 / manual 人工任务中。
+	Activity       string    `json:"activity,omitempty"`
+	ActivityDetail string    `json:"activityDetail,omitempty"`
+	ActivityAt     time.Time `json:"activityAt,omitempty"`
 }
 
 type Project struct {
@@ -163,7 +167,10 @@ func (s *Store) saveLocked() error {
 	return os.Rename(tmp, s.path)
 }
 
-func (s *Store) register(req registerRequest, ip string) (*Client, error) {
+// register 注册或更新客户端记录，返回客户端信息的「副本」。
+// 不能把内部的 *Client 传出锁外：heartbeat 会在其他 goroutine 中同时写 LastSeen/LastIP 等字段，
+// 传指针会造成数据竞争（-race 必然报警，极端情况读到撕裂的字符串）。
+func (s *Store) register(req registerRequest, ip string) (Client, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -180,9 +187,9 @@ func (s *Store) register(req registerRequest, ip string) (*Client, error) {
 			c.LastIP = ip
 			c.LastSeen = now
 			if err := s.saveLocked(); err != nil {
-				return nil, err
+				return Client{}, err
 			}
-			return c, nil
+			return *c, nil
 		}
 	}
 
@@ -201,14 +208,15 @@ func (s *Store) register(req registerRequest, ip string) (*Client, error) {
 	}
 	s.state.Clients = append(s.state.Clients, c)
 	if err := s.saveLocked(); err != nil {
-		return nil, err
+		return Client{}, err
 	}
-	return c, nil
+	return *c, nil
 }
 
-// heartbeat 更新客户端最后心跳时间。返回找到的客户端，以及本次心跳是否为
-// “离线→在线”的状态翻转（此前 LastSeen 为零或距上次心跳超过 90 秒），供上层写日志。
-func (s *Store) heartbeat(token, ip string) (*Client, bool) {
+// heartbeat 更新客户端最后心跳时间。返回客户端信息的「副本」、是否找到，
+// 以及本次心跳是否为“离线→在线”的状态翻转（此前 LastSeen 为零或距上次心跳超过 90 秒），供上层写日志。
+// 返回副本而不是内部指针，避免调用方在锁外读取时与心跳写入并发。
+func (s *Store) heartbeat(token, ip, activity, activityDetail string) (Client, bool, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -218,24 +226,30 @@ func (s *Store) heartbeat(token, ip string) (*Client, bool) {
 			prev := c.LastSeen
 			c.LastSeen = now
 			c.LastIP = ip
+			if activity != "" {
+				c.Activity = activity
+				c.ActivityDetail = activityDetail
+				c.ActivityAt = now
+			}
 			_ = s.saveLocked()
 			fresh := prev.IsZero() || now.Sub(prev) > 90*time.Second
-			return c, fresh
+			return *c, true, fresh
 		}
 	}
-	return nil, false
+	return Client{}, false, false
 }
 
-func (s *Store) clientByToken(token string) (*Client, bool) {
+// clientByToken 按 token 查客户端，返回副本（理由同 register）。
+func (s *Store) clientByToken(token string) (Client, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	for _, c := range s.state.Clients {
 		if subtle.ConstantTimeCompare([]byte(c.Token), []byte(token)) == 1 {
-			return c, true
+			return *c, true
 		}
 	}
-	return nil, false
+	return Client{}, false
 }
 
 type clientView struct {
@@ -248,6 +262,21 @@ type clientView struct {
 	LastIP   string    `json:"lastIp"`
 	LastSeen time.Time `json:"lastSeen"`
 	Online   bool      `json:"online"`
+	// Activity：idle 闲置 / automation 自动化任务中 / manual 人工任务中。
+	// 超过 90 秒没有心跳上报的活动视为失效，避免客户端异常退出后一直显示“任务中”。
+	Activity       string `json:"activity"`
+	ActivityDetail string `json:"activityDetail,omitempty"`
+	// TaskActive / TaskLabel 由多路上报信息聚合得出，终端页据此显示「闲置 / 任务中」。
+	TaskActive bool   `json:"taskActive"`
+	TaskLabel  string `json:"taskLabel,omitempty"`
+}
+
+// clientActivity 返回客户端当前有效活动；心跳超时或未上报过一律按闲置处理。
+func clientActivity(c *Client, now time.Time) (string, string) {
+	if c.Activity == "" || c.ActivityAt.IsZero() || now.Sub(c.ActivityAt) > 90*time.Second {
+		return "idle", ""
+	}
+	return c.Activity, c.ActivityDetail
 }
 
 func (s *Store) clients() []clientView {
@@ -257,6 +286,7 @@ func (s *Store) clients() []clientView {
 	out := make([]clientView, 0, len(s.state.Clients))
 	now := time.Now()
 	for _, c := range s.state.Clients {
+		activity, detail := clientActivity(c, now)
 		out = append(out, clientView{
 			ID:       c.ID,
 			Name:     c.Name,
@@ -267,6 +297,9 @@ func (s *Store) clients() []clientView {
 			LastIP:   c.LastIP,
 			LastSeen: c.LastSeen,
 			Online:   now.Sub(c.LastSeen) < 90*time.Second,
+
+			Activity:       activity,
+			ActivityDetail: detail,
 		})
 	}
 	return out
@@ -567,6 +600,29 @@ func (s *Store) activeAssignmentsForProject(projectID string) []Assignment {
 	return out
 }
 
+// busyAssignments 返回近期仍在执行的远程任务客户端集合（clientID → 状态标签）。
+// pending 只是等待确认，不计为任务中。
+func (s *Store) busyAssignments(since time.Time) map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := map[string]string{}
+	for _, a := range s.state.Assignments {
+		switch a.Status {
+		case "accepted", "running", "waiting_review":
+		default:
+			continue
+		}
+		if a.UpdatedAt.Before(since) {
+			continue // 心跳早已停止的僵尸任务不算
+		}
+		if _, ok := out[a.ClientID]; !ok {
+			out[a.ClientID] = "自动化任务中"
+		}
+	}
+	return out
+}
+
 // stopAssignmentByAdmin 管理端停止远程任务：将未结束的 assignment 标记为 canceled，
 // 客户端下一次心跳会收到停止指令并取消当前流程（等同客户端按 Esc）。
 func (s *Store) stopAssignmentByAdmin(id string) bool {
@@ -578,7 +634,7 @@ func (s *Store) stopAssignmentByAdmin(id string) bool {
 			continue
 		}
 		switch a.Status {
-		case "pending", "accepted", "running":
+		case "pending", "accepted", "running", "waiting_review":
 			a.Status = "canceled"
 			a.UpdatedAt = time.Now()
 			_ = s.saveLocked()
@@ -623,7 +679,11 @@ func (s *Store) ackAssignment(clientID, id, status, confirmMode string) bool {
 				return false
 			}
 		} else if a.Status == "accepted" || a.Status == "running" {
-			if status != "done" && status != "failed" && status != "canceled" {
+			if status != "waiting_review" && status != "done" && status != "failed" && status != "canceled" {
+				return false
+			}
+		} else if a.Status == "waiting_review" {
+			if status != "running" && status != "done" && status != "failed" && status != "canceled" {
 				return false
 			}
 		} else {
@@ -1567,7 +1627,7 @@ func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式不正确"})
 		return
 	}
@@ -1654,7 +1714,8 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	// 登录接口未认证即可访问：限制请求体，避免超大 JSON 打满内存。
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式不正确"})
 		return
 	}
@@ -1745,6 +1806,8 @@ func (a *App) handleEditor(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
+	// 限制请求体大小：注册信息只有主机名/名称等短字段，超大请求体只会浪费内存。
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var req registerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式不正确"})
@@ -1763,7 +1826,7 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	a.onClientOnline(c)
+	a.onClientOnline(&c)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"clientId": c.ID,
 		"token":    c.Token,
@@ -1777,31 +1840,35 @@ func (a *App) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "缺少 X-Client-Token"})
 		return
 	}
-	c, fresh := a.store.heartbeat(token, clientIP(r))
-	if c == nil {
+	// 心跳体可选：progress 为远程任务进度，activity 为终端活动状态（idle/automation/manual）。
+	// 限制大小：已注册客户端也可能发送超长 progress 数组，避免打满内存。
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+	var body struct {
+		Progress []struct {
+			AssignmentID string `json:"assignmentId"`
+			CurrentLoop  int    `json:"currentLoop"`
+			Status       string `json:"status"`
+			CurrentStep  string `json:"currentStep"`
+		} `json:"progress"`
+		Activity       string `json:"activity"`
+		ActivityDetail string `json:"activityDetail"`
+	}
+	if r.ContentLength > 0 {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	activity := normalizeClientActivity(body.Activity)
+	c, found, fresh := a.store.heartbeat(token, clientIP(r), activity, truncateRunes(body.ActivityDetail, 120))
+	if !found {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "token 无效"})
 		return
 	}
 	if fresh {
-		a.onClientOnline(c)
+		a.onClientOnline(&c)
 	}
 
-	// 可选：客户端上报当前任务执行进度（每 loop 心跳一次即可）
-	if r.ContentLength > 0 {
-		var body struct {
-			Progress []struct {
-				AssignmentID string `json:"assignmentId"`
-				CurrentLoop  int    `json:"currentLoop"`
-				Status       string `json:"status"`
-				CurrentStep  string `json:"currentStep"`
-			} `json:"progress"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
-			for _, p := range body.Progress {
-				if p.AssignmentID != "" {
-					_ = a.store.updateAssignmentProgress(p.AssignmentID, p.CurrentLoop, p.Status, p.CurrentStep)
-				}
-			}
+	for _, p := range body.Progress {
+		if p.AssignmentID != "" {
+			_ = a.store.updateAssignmentProgress(p.AssignmentID, p.CurrentLoop, p.Status, p.CurrentStep)
 		}
 	}
 
@@ -1824,7 +1891,29 @@ func (a *App) handleStopAssignment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleClients(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"clients": a.store.clients()})
+	// 任务状态由上报信息聚合判断：心跳活动状态、未结束的远程任务、近期运行中的执行记录。
+	// 任一命中即视为「任务中」，避免旧客户端未上报活动状态时永远显示闲置。
+	since := time.Now().Add(-5 * time.Minute)
+	views := a.store.clients()
+	auto := a.store.busyAssignments(since)
+	manual := a.executions.activeClients(since)
+	for i := range views {
+		label := ""
+		if views[i].Activity == "automation" {
+			label = "自动化任务中"
+		} else if views[i].Activity == "manual" {
+			label = "人工任务中"
+		}
+		if label == "" {
+			label = auto[views[i].ID]
+		}
+		if label == "" {
+			label = manual[views[i].ID]
+		}
+		views[i].TaskActive = label != ""
+		views[i].TaskLabel = label
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"clients": views})
 }
 
 // clientActor 从客户端 token 解析出 clientID、属主与是否管理员客户端。
@@ -1936,8 +2025,8 @@ func (a *App) handleClientAckAssignment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	status := strings.ToLower(strings.TrimSpace(req.Status))
-	if status != "accepted" && status != "declined" && status != "done" && status != "failed" && status != "canceled" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "status 只能为 accepted/declined/done/failed/canceled"})
+	if status != "accepted" && status != "declined" && status != "running" && status != "waiting_review" && status != "done" && status != "failed" && status != "canceled" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "status 只能为 accepted/declined/running/waiting_review/done/failed/canceled"})
 		return
 	}
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
@@ -2146,7 +2235,6 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	users := make([]map[string]any, 0, len(a.users))
 	for _, u := range a.users {
 		users = append(users, map[string]any{
@@ -2155,9 +2243,11 @@ func (a *App) handleListUsers(w http.ResponseWriter, r *http.Request) {
 			"createdAt": u.CreatedAt,
 		})
 	}
+	a.mu.Unlock()
 	sort.Slice(users, func(i, j int) bool {
 		return users[i]["username"].(string) < users[j]["username"].(string)
 	})
+	// 先解锁再写响应：慢客户端不会因为持锁写 socket 而阻塞所有需要同一把锁的请求（心跳、执行上报）。
 	writeJSON(w, http.StatusOK, map[string]any{"users": users})
 }
 
@@ -2181,21 +2271,24 @@ func (a *App) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "密码至少 6 位"})
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if _, exists := a.users[username]; exists {
-		writeJSON(w, http.StatusConflict, map[string]any{"error": "用户名已存在"})
-		return
-	}
-	a.users[username] = &User{
-		Username:     username,
-		PasswordHash: hashPassword(req.Password),
-		IsAdmin:      req.IsAdmin,
-		CreatedAt:    time.Now(),
-	}
-	a.saveUsersLocked()
-	log.Printf("用户管理：新增用户 %s（管理员=%v），操作人 %s", username, req.IsAdmin, operator)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	// 锁内只做数据读写，解锁后再写响应：慢客户端不会持锁写 socket。
+	status, resp := func() (int, map[string]any) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if _, exists := a.users[username]; exists {
+			return http.StatusConflict, map[string]any{"error": "用户名已存在"}
+		}
+		a.users[username] = &User{
+			Username:     username,
+			PasswordHash: hashPassword(req.Password),
+			IsAdmin:      req.IsAdmin,
+			CreatedAt:    time.Now(),
+		}
+		a.saveUsersLocked()
+		log.Printf("用户管理：新增用户 %s（管理员=%v），操作人 %s", username, req.IsAdmin, operator)
+		return http.StatusOK, map[string]any{"ok": true}
+	}()
+	writeJSON(w, status, resp)
 }
 
 func (a *App) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
@@ -2205,33 +2298,33 @@ func (a *App) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少用户名"})
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	u, ok := a.users[username]
-	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "用户不存在"})
-		return
-	}
-	if username == operator {
-		writeJSON(w, http.StatusForbidden, map[string]any{"error": "不能删除当前登录的账号"})
-		return
-	}
-	if u.IsAdmin {
-		admins := 0
-		for _, x := range a.users {
-			if x.IsAdmin {
-				admins++
+	status, resp := func() (int, map[string]any) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		u, ok := a.users[username]
+		if !ok {
+			return http.StatusNotFound, map[string]any{"error": "用户不存在"}
+		}
+		if username == operator {
+			return http.StatusForbidden, map[string]any{"error": "不能删除当前登录的账号"}
+		}
+		if u.IsAdmin {
+			admins := 0
+			for _, x := range a.users {
+				if x.IsAdmin {
+					admins++
+				}
+			}
+			if admins <= 1 {
+				return http.StatusForbidden, map[string]any{"error": "不能删除最后一个管理员账号"}
 			}
 		}
-		if admins <= 1 {
-			writeJSON(w, http.StatusForbidden, map[string]any{"error": "不能删除最后一个管理员账号"})
-			return
-		}
-	}
-	delete(a.users, username)
-	a.saveUsersLocked()
-	log.Printf("用户管理：删除用户 %s，操作人 %s", username, operator)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		delete(a.users, username)
+		a.saveUsersLocked()
+		log.Printf("用户管理：删除用户 %s，操作人 %s", username, operator)
+		return http.StatusOK, map[string]any{"ok": true}
+	}()
+	writeJSON(w, status, resp)
 }
 
 func (a *App) handleResetPassword(w http.ResponseWriter, r *http.Request) {
@@ -2248,33 +2341,39 @@ func (a *App) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "密码至少 6 位"})
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	u, ok := a.users[username]
-	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "用户不存在"})
-		return
-	}
-	u.PasswordHash = hashPassword(req.Password)
-	a.saveUsersLocked()
-	log.Printf("用户管理：重置用户 %s 的密码，操作人 %s", username, operator)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	status, resp := func() (int, map[string]any) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		u, ok := a.users[username]
+		if !ok {
+			return http.StatusNotFound, map[string]any{"error": "用户不存在"}
+		}
+		u.PasswordHash = hashPassword(req.Password)
+		a.saveUsersLocked()
+		log.Printf("用户管理：重置用户 %s 的密码，操作人 %s", username, operator)
+		return http.StatusOK, map[string]any{"ok": true}
+	}()
+	writeJSON(w, status, resp)
 }
 
 func (a *App) handleListFnosBindings(w http.ResponseWriter, r *http.Request) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	list := make([]map[string]any, 0, len(a.bindings))
-	for _, b := range a.bindings {
-		list = append(list, map[string]any{
-			"uid":     b.UID,
-			"name":    b.Name,
-			"boundAt": b.BoundAt,
-		})
-	}
+	list := func() []map[string]any {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		snapshot := make([]map[string]any, 0, len(a.bindings))
+		for _, b := range a.bindings {
+			snapshot = append(snapshot, map[string]any{
+				"uid":     b.UID,
+				"name":    b.Name,
+				"boundAt": b.BoundAt,
+			})
+		}
+		return snapshot
+	}()
 	sort.Slice(list, func(i, j int) bool {
 		return list[i]["boundAt"].(time.Time).Before(list[j]["boundAt"].(time.Time))
 	})
+	// 先解锁再写响应：慢客户端不会持锁写 socket。
 	writeJSON(w, http.StatusOK, map[string]any{"bindings": list})
 }
 
@@ -2285,19 +2384,21 @@ func (a *App) handleUnbindFnos(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少 uid"})
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if _, ok := a.bindings[uid]; !ok {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "关联不存在"})
-		return
-	}
-	delete(a.bindings, uid)
-	b, _ := json.MarshalIndent(a.bindings, "", "  ")
-	tmp := a.bindPath + ".tmp"
-	_ = os.WriteFile(tmp, b, 0o600)
-	_ = os.Rename(tmp, a.bindPath)
-	log.Printf("用户管理：解除飞牛账号关联 %s，操作人 %s", uid, operator)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	status, resp := func() (int, map[string]any) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if _, ok := a.bindings[uid]; !ok {
+			return http.StatusNotFound, map[string]any{"error": "关联不存在"}
+		}
+		delete(a.bindings, uid)
+		b, _ := json.MarshalIndent(a.bindings, "", "  ")
+		tmp := a.bindPath + ".tmp"
+		_ = os.WriteFile(tmp, b, 0o600)
+		_ = os.Rename(tmp, a.bindPath)
+		log.Printf("用户管理：解除飞牛账号关联 %s，操作人 %s", uid, operator)
+		return http.StatusOK, map[string]any{"ok": true}
+	}()
+	writeJSON(w, status, resp)
 }
 
 func randomHex(n int) string {
@@ -2322,6 +2423,25 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// normalizeClientActivity 只接受三种已知状态，未知值一律按闲置处理。
+func normalizeClientActivity(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "automation", "manual":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return "idle"
+	}
+}
+
+// truncateRunes 按字符截断，避免把多字节中文切成半个字符。
+func truncateRunes(s string, max int) string {
+	runes := []rune(strings.TrimSpace(s))
+	if len(runes) <= max {
+		return string(runes)
+	}
+	return string(runes[:max])
 }
 
 // stripBOM 去除字符串开头的 UTF-8 BOM，避免记事本等工具保存配置文件时混入不可见字符。
@@ -2806,6 +2926,7 @@ func main() {
 	mux.HandleFunc("POST /api/client/assignments/{id}/ack", app.authClient(app.handleClientAckAssignment))
 	mux.HandleFunc("PUT /api/client/executions/{id}", app.authClient(app.handleClientStartExecution))
 	mux.HandleFunc("POST /api/client/executions/{id}/logs", app.authClient(app.handleClientExecutionLogs))
+	mux.HandleFunc("POST /api/client/executions/{id}/status", app.authClient(app.handleClientUpdateExecutionStatus))
 	mux.HandleFunc("POST /api/client/executions/{id}/finish", app.authClient(app.handleClientFinishExecution))
 	mux.HandleFunc("GET /api/clients", app.authAPI(app.handleClients))
 	mux.HandleFunc("GET /api/stats", app.authAPI(app.handleStats))
@@ -2880,6 +3001,10 @@ func main() {
 		Addr:              ":" + port,
 		Handler:           withLogging(mux),
 		ReadHeaderTimeout: 10 * time.Second,
+		// 写超时兜底：个别接口（用户管理）在持锁期间写响应，慢客户端/半开连接
+		// 若永久不读会把锁一直占住；超时后连接被断开，锁随之释放。
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  120 * time.Second,
 	}
 	log.Fatal(srv.ListenAndServe())
 }

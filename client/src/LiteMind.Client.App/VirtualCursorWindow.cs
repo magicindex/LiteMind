@@ -74,6 +74,25 @@ public sealed class VirtualCursorWindow : Window
         _surface.PointerPressed += OnPointerPressed;
         _surface.PointerMoved += OnPointerMoved;
         _surface.PointerReleased += OnPointerReleased;
+        // 捕获丢失（Alt+Tab、系统弹窗抢焦点）时必须有明确结局：
+        // 否则 Confirmed / Cancelled 都不会触发，调用方 await 的 Task 永远不完成，
+        // 流程窗会一直停在最小化 + 全屏遮罩状态。
+        _surface.PointerCaptureLost += (_, _) =>
+        {
+            if (_dragging)
+            {
+                _dragging = false;
+                Finish(false);
+            }
+        };
+        Deactivated += (_, _) =>
+        {
+            if (_dragging)
+            {
+                _dragging = false;
+                Finish(false);
+            }
+        };
         _surface.KeyDown += OnKeyDown;
         KeyDown += OnKeyDown;
         Opened += OnOpened;
@@ -146,6 +165,11 @@ public sealed class VirtualCursorWindow : Window
     private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
         if (!_dragging)
+        {
+            return;
+        }
+        // 只认左键松开：左键按下后右键松开不应被当成确认，避免误提交坐标。
+        if (e.InitialPressMouseButton != MouseButton.Left)
         {
             return;
         }

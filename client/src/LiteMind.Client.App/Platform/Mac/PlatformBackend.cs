@@ -216,4 +216,57 @@ internal static class PlatformBackend
             }
         }
     }
+
+    /// <summary>记录当前前台应用（NSRunningApplication，已 retain）；人工输入继续后把内容送回该应用。</summary>
+    public static IntPtr GetForegroundWindow()
+    {
+        try
+        {
+            var workspace = MacNative.objc_msgSend(
+                MacNative.objc_getClass("NSWorkspace"),
+                MacNative.sel_registerName("sharedWorkspace"));
+            if (workspace == IntPtr.Zero)
+            {
+                return IntPtr.Zero;
+            }
+            var app = MacNative.objc_msgSend(workspace, MacNative.sel_registerName("frontmostApplication"));
+            if (app == IntPtr.Zero)
+            {
+                return IntPtr.Zero;
+            }
+            return MacNative.objc_msgSend(app, MacNative.sel_registerName("retain"));
+        }
+        catch
+        {
+            return IntPtr.Zero;
+        }
+    }
+
+    /// <summary>重新激活记录下来的前台应用（NSApplicationActivateIgnoringOtherApps），并释放引用。</summary>
+    public static bool ActivateWindow(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return false;
+        }
+        try
+        {
+            MacNative.objc_msgSend_ulong(handle, MacNative.sel_registerName("activateWithOptions:"), 2);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            try
+            {
+                MacNative.objc_msgSend(handle, MacNative.sel_registerName("release"));
+            }
+            catch
+            {
+            }
+        }
+    }
 }

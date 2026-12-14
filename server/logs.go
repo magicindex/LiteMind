@@ -139,6 +139,16 @@ func (s *logStore) Append(level, category, source, message, clientID, clientName
 		ClientName: clientName,
 	}
 
+	// 锁顺序固定为 writeMu → mu：cleanupExpired 需要持写锁拍快照并重写文件，
+	// 若这里先改内存再落盘，清理可能把尚未落盘的条目写进新文件后又被追加一次（重复或丢失）。
+	// 因此追加也要在写锁内完成「改内存 + 落盘」，与清理彻底互斥。
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.appendLocked(e)
+}
+
+// appendLocked 在持有 writeMu 的前提下追加一条日志：先更新内存，再落盘。
+func (s *logStore) appendLocked(e LogEntry) {
 	s.mu.Lock()
 	s.entries = append(s.entries, e)
 	if len(s.entries) > maxLogBufferEntries {
@@ -149,13 +159,12 @@ func (s *logStore) Append(level, category, source, message, clientID, clientName
 	// 落盘失败不影响内存日志，避免 I/O 抖动扩散到调用方。
 	if b, err := json.Marshal(e); err == nil {
 		b = append(b, '\n')
-		_ = s.appendFile(b)
+		_ = s.appendFileLocked(b)
 	}
 }
 
-func (s *logStore) appendFile(b []byte) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+// appendFileLocked 在调用方持有 writeMu 时追加写文件。
+func (s *logStore) appendFileLocked(b []byte) error {
 	f, err := os.OpenFile(s.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
@@ -169,6 +178,10 @@ func (s *logStore) appendFile(b []byte) error {
 func (s *logStore) List(f logFilter) ([]LogEntry, int) {
 	if f.Page < 1 {
 		f.Page = 1
+	}
+	// 页码上限：page 很大时 (page-1)*pageSize 会溢出成负数，导致切片越界 panic。
+	if f.Page > 100000 {
+		f.Page = 100000
 	}
 	if f.PageSize < 1 || f.PageSize > maxLogListPageSize {
 		f.PageSize = defaultLogPageSize
@@ -206,7 +219,7 @@ func (s *logStore) List(f logFilter) ([]LogEntry, int) {
 	s.mu.Unlock()
 
 	total := len(matched)
-	start := (f.Page - 1) * f.PageSize
+	start := int(int64(f.Page-1) * int64(f.PageSize))
 	if start >= total {
 		return []LogEntry{}, total
 	}
@@ -253,6 +266,11 @@ func (s *logStore) runRetentionCleaner() {
 func (s *logStore) cleanupExpired(now time.Time) error {
 	cutoff := now.AddDate(0, 0, -s.retentionDays)
 
+	// 锁顺序固定为 writeMu → mu：先拿文件写锁，再在写锁内拍快照，
+	// 保证「快照 + 重写文件 + rename」与 Append 的追加落盘互斥，不会丢日志。
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
 	s.mu.Lock()
 	kept := make([]LogEntry, 0, len(s.entries))
 	for _, e := range s.entries {
@@ -262,9 +280,6 @@ func (s *logStore) cleanupExpired(now time.Time) error {
 	}
 	s.entries = kept
 	s.mu.Unlock()
-
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 
 	tmp := s.path + ".tmp"
 	f, err := os.Create(tmp)

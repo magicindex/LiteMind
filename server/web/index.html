@@ -285,6 +285,10 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .execution-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; color: var(--muted); font-size: 12px; }
 .execution-footer div { display: flex; gap: 8px; }
 .pill.running { color: var(--brand); border-color: color-mix(in srgb, var(--brand) 35%, var(--border)); background: var(--brand-soft); }
+.pill.waiting_review { color: #b45309; border-color: #f59e0b66; background: #f59e0b14; }
+/* 终端页「任务状态」：闲置 / 任务中 */
+.pill.activity-idle { color: var(--muted); border-color: var(--border); background: transparent; }
+.pill.activity-busy { color: var(--brand); border-color: color-mix(in srgb, var(--brand) 35%, var(--border)); background: var(--brand-soft); }
 .pill.failed { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); background: color-mix(in srgb, var(--danger) 8%, transparent); }
 .execution-card { width: min(900px, 100%); }
 .execution-detail-meta { margin: 0 0 12px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -305,6 +309,11 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .level-warn { color: #b45309; font-weight: 600; }
 .level-error { color: var(--danger); font-weight: 600; }
 #logsBody td { vertical-align: top; }
+/* 日志消息常含长 URL / 堆栈，必须换行；否则会被 nowrap 挤到卡片外，看起来像溢出没处理 */
+#logsPanel .table-wrap { overflow-x: hidden; }
+#logsPanel table { table-layout: fixed; }
+#logsBody td { white-space: normal; overflow-wrap: anywhere; word-break: break-word; line-height: 1.6; }
+#logsBody td:first-child, #logsBody td:nth-child(2), #logsBody td:nth-child(3) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* === Tabs 索引标签（等宽，底部指示线，不再是按钮外观） === */
 .tabs { display: flex; flex-wrap: nowrap; gap: 0; padding: 0; margin: 2px 0 14px; border-bottom: 1px solid var(--border); }
@@ -349,6 +358,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .active-assignment .aa-client { font-weight: 600; color: var(--text); }
 .active-assignment .aa-status { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
 .active-assignment .aa-status.running { background: color-mix(in srgb, #22c55e 12%, transparent); color: #16a34a; }
+.active-assignment .aa-status.waiting_review { background: color-mix(in srgb, #f59e0b 14%, transparent); color: #b45309; }
 .active-assignment .aa-status.pending { background: color-mix(in srgb, #f59e0b 12%, transparent); color: #b45309; }
 .active-assignment .aa-status.accepted { background: color-mix(in srgb, var(--brand) 15%, transparent); color: var(--brand); }
 .active-assignment .aa-progress { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -362,6 +372,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .aa-head strong { color: var(--text); }
 .aa-head .aa-overall { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
 .aa-head .aa-overall.running { background: color-mix(in srgb, #22c55e 14%, transparent); color: #16a34a; }
+.aa-head .aa-overall.waiting_review { background: color-mix(in srgb, #f59e0b 14%, transparent); color: #b45309; }
 .aa-head .aa-overall.done { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
 .aa-head .aa-overall.idle { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); }
 .aa-head .aa-remaining { margin-left: 2px; font-variant-numeric: tabular-nums; }
@@ -433,6 +444,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
     <button type="button" class="tab-btn" data-tab="projects" role="tab">项目</button>
     <button type="button" class="tab-btn" data-tab="executions" role="tab">执行记录</button>
     <button type="button" class="tab-btn" data-tab="logs" role="tab">日志</button>
+    <button type="button" class="tab-btn" data-tab="advanced" role="tab" aria-selected="false">高级</button>
   </div>
 
   <div id="tab-clients" class="tab-panel active" role="tabpanel">
@@ -447,7 +459,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
     <div class="table-wrap">
       <table>
         <thead>
-          <tr><th>名称</th><th>主机名</th><th>IP</th><th>分辨率</th><th>客户端</th><th>最后心跳</th><th>状态</th></tr>
+          <tr><th>名称</th><th>主机名</th><th>IP</th><th>分辨率</th><th>客户端</th><th>最后心跳</th><th>状态</th><th>任务状态</th></tr>
         </thead>
         <tbody id="clientsBody"></tbody>
       </table>
@@ -505,14 +517,14 @@ button:disabled { opacity: .45; cursor: not-allowed; }
       </button>
     </div>
     <div class="execution-filters">
-      <select id="executionStatus" aria-label="执行状态"><option value="">全部状态</option><option value="running">执行中</option><option value="completed">已完成</option><option value="failed">失败</option><option value="canceled">已取消</option></select>
+      <select id="executionStatus" aria-label="执行状态"><option value="">全部状态</option><option value="running">执行中</option><option value="waiting_review">等待人工复核</option><option value="completed">已完成</option><option value="failed">失败</option><option value="canceled">已取消</option></select>
       <select id="executionSource" aria-label="执行来源"><option value="">全部来源</option><option value="manual">手动执行</option><option value="remote">自动执行</option><option value="debug">调试执行</option></select>
       <select id="executionClient" aria-label="客户端"><option value="">全部客户端</option></select>
       <select id="executionProject" aria-label="项目"><option value="">全部项目</option></select>
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>开始时间</th><th>项目</th><th>客户端</th><th>来源</th><th>循环</th><th>状态</th><th>耗时</th><th>日志</th><th>操作</th></tr></thead>
+        <thead><tr><th>开始时间</th><th>项目</th><th>客户端</th><th>来源</th><th>循环</th><th>状态</th><th>当前执行卡片号</th><th>耗时</th><th>日志</th><th>操作</th></tr></thead>
         <tbody id="executionsBody"></tbody>
       </table>
     </div>
@@ -554,6 +566,27 @@ button:disabled { opacity: .45; cursor: not-allowed; }
       <span id="logsPageInfo">共 0 条</span>
       <div><button id="logsPrev" class="ghost small" type="button">上一页</button><button id="logsNext" class="ghost small" type="button">下一页</button></div>
     </div>
+  </section>
+  </div>
+
+  <div id="tab-advanced" class="tab-panel" role="tabpanel">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>高级 · 服务器辅助客户端 <span class="pill warn">正在开发中</span></h2>
+    </div>
+    <p class="hint">这里用于承载服务器参与客户端自动化的高级能力。当前仅提供功能方向与入口预留，暂不可配置，不影响现有客户端和任务执行。</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>功能方向</th><th>预留能力</th><th>当前状态</th></tr></thead>
+        <tbody>
+          <tr><td>服务器视觉识别</td><td>由服务器处理大尺寸截图、模板匹配与目标识别，降低客户端计算压力。</td><td><span class="pill warn">开发中</span></td></tr>
+          <tr><td>执行环境校验</td><td>执行前检查客户端分辨率、缩放比例、目标窗口与屏幕状态。</td><td><span class="pill">已预留</span></td></tr>
+          <tr><td>异常分析与恢复</td><td>汇总执行异常，提供人工复核、恢复建议与任务续执行能力。</td><td><span class="pill">已预留</span></td></tr>
+          <tr><td>多终端协同调度</td><td>统一控制任务队列、并发数量和客户端负载，避免终端资源争用。</td><td><span class="pill">已预留</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="empty">当前功能正在开发中，后续版本会在此逐步开放配置入口。</p>
   </section>
   </div>
 
@@ -825,6 +858,13 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+// 终端任务状态：闲置 / 任务中。由服务端聚合心跳活动、远程任务与执行记录判断。
+function taskStatusHtml(c) {
+  if (!c.online || !c.taskActive) return '<span class="pill activity-idle">闲置</span>';
+  const tip = c.taskLabel ? ` title="${esc(c.taskLabel)}"` : '';
+  return `<span class="pill activity-busy"${tip}>任务中</span>`;
+}
+
 function renderClients(clients) {
   const body = document.getElementById('clientsBody');
   body.innerHTML = '';
@@ -838,7 +878,8 @@ function renderClients(clients) {
       <td>${c.screen && c.screen.width ? esc(c.screen.width + ' × ' + c.screen.height) : '-'}</td>
       <td>${esc(c.version || '-')}${isClientOutdated(c.version) ? ' <span class="pill warn">有新版</span>' : ''}</td>
       <td>${fmtTime(c.lastSeen)}</td>
-      <td><span class="pill ${c.online ? 'online' : 'offline'}">${c.online ? '在线' : '离线'}</span></td>`;
+      <td><span class="pill ${c.online ? 'online' : 'offline'}">${c.online ? '在线' : '离线'}</span></td>
+      <td>${taskStatusHtml(c)}</td>`;
     body.appendChild(tr);
   }
 }
@@ -860,10 +901,11 @@ function renderProjects(projects) {
     const assignments = p.activeAssignments || [];
     if (assignments.length > 0) {
       const clients = [...new Set(assignments.map(a => a.clientName || a.clientId || '未知终端'))];
+      const hasReview = assignments.some(a => a.status === 'waiting_review');
       const hasActive = assignments.some(a => a.status === 'running' || a.status === 'accepted');
       const hasPending = assignments.some(a => a.status === 'pending');
-      const overall = hasActive ? '任务开始' : (hasPending ? '待确认' : '任务结束');
-      const overallCls = (hasActive || hasPending) ? 'running' : 'done';
+      const overall = hasReview ? '等待人工复核' : (hasActive ? '任务开始' : (hasPending ? '待确认' : '任务结束'));
+      const overallCls = hasReview ? 'waiting_review' : ((hasActive || hasPending) ? 'running' : 'done');
       // 实时剩余数放在头部「任务开始」后面（各终端剩余循环数之和）
       const remainingTotal = assignments.reduce((sum, a) => sum + Math.max(0, (a.loops || 0) - (a.currentLoop || 0)), 0);
       aaHeadHtml = `<div class="aa-head">已连接终端 <strong>${clients.length}</strong>：${esc(clients.join('、'))}
@@ -872,8 +914,8 @@ function renderProjects(projects) {
       </div>`;
       aaHtml = '<div class="active-assignments">';
       for (const a of assignments) {
-        const statusMap = { pending: '待确认', accepted: '任务开始', running: '任务开始', done: '任务结束', canceled: '已停止', cancelled: '已停止', failed: '任务失败', declined: '已拒绝', error: '任务结束' };
-        const clsMap = { pending: 'pending', accepted: 'running', running: 'running', done: 'done', canceled: 'done', cancelled: 'done', failed: 'failed', declined: 'done', error: 'failed' };
+        const statusMap = { pending: '待确认', accepted: '任务开始', running: '任务开始', waiting_review: '等待人工复核', done: '任务结束', canceled: '已停止', cancelled: '已停止', failed: '任务失败', declined: '已拒绝', error: '任务结束' };
+        const clsMap = { pending: 'pending', accepted: 'running', running: 'running', waiting_review: 'waiting_review', done: 'done', canceled: 'done', cancelled: 'done', failed: 'failed', declined: 'done', error: 'failed' };
         const finished = ['done', 'canceled', 'cancelled', 'failed', 'declined', 'error'].includes(a.status);
         const confirmText = a.confirmMode === 'manual' ? '手工确认' : (a.confirmMode === 'auto' ? '自动确认' : '');
         // 框内只显示：当前状态 + 确认方式 + 正在执行的命令 + 停止按钮
@@ -1684,13 +1726,13 @@ function sourceLabel(source) {
   return ({ remote: '自动执行', manual: '手动执行', debug: '调试执行' })[source] || source || '-';
 }
 function executionStatusText(status) {
-  return ({ running: '执行中', completed: '已完成', failed: '失败', canceled: '已取消' })[status] || status || '-';
+  return ({ running: '执行中', waiting_review: '等待人工复核', completed: '已完成', failed: '失败', canceled: '已取消' })[status] || status || '-';
 }
 
 function executionDuration(item) {
   if (!item.startedAt) return '-';
   const start = new Date(item.startedAt).getTime();
-  const end = item.finishedAt ? new Date(item.finishedAt).getTime() : (item.status === 'running' ? Date.now() : new Date(item.updatedAt || item.startedAt).getTime());
+  const end = item.finishedAt ? new Date(item.finishedAt).getTime() : (['running', 'waiting_review'].includes(item.status) ? Date.now() : new Date(item.updatedAt || item.startedAt).getTime());
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return '-';
   const seconds = Math.round((end - start) / 1000);
   return seconds < 60 ? seconds + ' 秒' : Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒';
@@ -1731,7 +1773,7 @@ async function loadExecutions() {
     document.getElementById('executionRetention').textContent = '默认保留 ' + (result.retentionDays || 30) + ' 天';
     for (const item of items) {
       const tr = document.createElement('tr');
-      const cancelBtn = item.status === 'running'
+      const cancelBtn = ['running', 'waiting_review'].includes(item.status)
         ? `<button class="danger small" data-cancel="${esc(item.id)}">结束</button>`
         : '';
       tr.innerHTML = `
@@ -1741,6 +1783,7 @@ async function loadExecutions() {
           <td>${sourceLabel(item.source)}</td>
         <td>${esc(item.loops || 1)}</td>
         <td><span class="pill ${esc(item.status)}">${executionStatusText(item.status)}</span></td>
+        <td title="${esc(executionCardText(item))}">${esc(executionCardText(item))}</td>
         <td>${executionDuration(item)}</td>
         <td>${esc(item.logCount || 0)}</td>
         <td><button class="ghost small" data-execution="${esc(item.id)}">详情</button> ${cancelBtn}</td>`;
@@ -1767,6 +1810,13 @@ async function loadExecutions() {
   }
 }
 
+function executionCardText(item) {
+  if (!item || !item.currentCard) return '-';
+  const total = item.currentCardTotal || '?';
+  const command = item.currentCommand || '';
+  return `${item.currentCard}/${total}${command ? ' · ' + command : ''}`;
+}
+
 function renderExecutionDetail() {
   if (!executionDetail) return;
   document.getElementById('executionTitle').textContent = executionDetail.projectName || '执行详情';
@@ -1775,6 +1825,7 @@ function renderExecutionDetail() {
     `客户端：${esc(executionDetail.clientName || executionDetail.clientId || '-')}<br>` +
     `来源：${sourceLabel(executionDetail.source)}<br>` +
     `状态：${executionStatusText(executionDetail.status)}<br>` +
+    `当前执行卡片号：${esc(executionCardText(executionDetail))}<br>` +
     `循环：${esc(executionDetail.loops || 1)} 次<br>` +
     `耗时：${executionDuration(executionDetail)}<br>` +
     `日志：${esc(executionDetail.logCount || 0)} 条`;
@@ -1802,7 +1853,7 @@ async function loadExecutionDetail() {
     executionLogEntries = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
     executionHasMore = !!result.hasMore;
     renderExecutionDetail();
-    if (executionDetail?.status === 'running' && executionDetailId) {
+    if (['running', 'waiting_review'].includes(executionDetail?.status) && executionDetailId) {
       clearTimeout(executionDetailTimer);
       executionDetailTimer = setTimeout(loadExecutionDetail, 2000);
     }

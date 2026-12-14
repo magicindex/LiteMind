@@ -272,11 +272,15 @@ public sealed class ExecutionReporter : IDisposable, IAsyncDisposable
         if (pending && !_worker.IsCompleted)
         {
             // 收尾已排队但未确认：先给足宽限期等待提交成功，不主动取消，
-            // 避免服务端重启 / 网络抖动导致任务永久卡在“执行中”。宽限期后仍未成功，
-            // 就让后台任务在进程存活期间继续重试，提交成功后自行退出。
+            // 避免服务端重启 / 网络抖动导致任务永久卡在“执行中”。
             try { _worker.Wait(FinishAckGrace); } catch { }
-            GC.SuppressFinalize(this);
-            return;
+            if (_worker.IsCompleted)
+            {
+                GC.SuppressFinalize(this);
+                return;
+            }
+            // 宽限期后仍未提交成功：必须停掉后台重试，否则每次网络失败的执行都会
+            // 留下一个永不退出、持续占用连接与内存的后台任务。
         }
         StopWorker();
         try
@@ -297,8 +301,12 @@ public sealed class ExecutionReporter : IDisposable, IAsyncDisposable
         if (pending && !_worker.IsCompleted)
         {
             await Task.WhenAny(_worker, Task.Delay(FinishAckGrace));
-            GC.SuppressFinalize(this);
-            return;
+            if (_worker.IsCompleted)
+            {
+                GC.SuppressFinalize(this);
+                return;
+            }
+            // 宽限期后仍未提交成功：停止后台重试，释放连接与内存。
         }
         StopWorker();
         await Task.WhenAny(_worker, Task.Delay(DisposeWait));

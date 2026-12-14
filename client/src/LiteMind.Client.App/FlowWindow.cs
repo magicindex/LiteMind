@@ -26,10 +26,16 @@ public sealed class FlowWindow : Window
     private readonly Func<ProjectDoc, Task> _runOnce;
     private readonly Action<string> _log;
     private readonly IInputService? _hooks;
+    /// <summary>全局快捷键配置：执行当前动作、步进等按键由设置页统一管理。</summary>
+    private readonly ShortcutSettings _shortcuts;
     private readonly TextBlock _titleText;
     private readonly StackPanel _blocks = new();
+    /// <summary>流程列表外层滚动容器：步进时用它把当前卡片顶到可视区顶部。</summary>
+    private ScrollViewer? _scroll;
     /// <summary>当前渲染出的卡片控件，按节点顺序排列，用于步进跳转时滚动到目标卡片。</summary>
     private readonly List<Control> _cards = new();
+    /// <summary>卡片外框与其主题色：切换选中态时只改边框/背景样式，避免全量重建控件树。</summary>
+    private readonly List<(Border Card, Color Accent)> _cardStyles = new();
     private readonly TextBlock _status = new();
 
     private ProjectDoc _project;
@@ -43,11 +49,24 @@ public sealed class FlowWindow : Window
     private long _suppressToolboxClickUntil;
     /// <summary>积木流程是否锁定：默认锁定，解锁后才能编辑卡片、积木箱与统一延时。</summary>
     private bool _locked = true;
+    /// <summary>窗口已关闭：全局 F10 回调可能在关窗后才排队执行，用于拦截避免关闭后仍注入键鼠。</summary>
+    private bool _closed;
+    /// <summary>当前打开的积木流程窗数量：F10 步进热键按窗口数开关，避免关掉一个窗口把另一个窗口的热键也关掉。</summary>
+    private static int s_openWindows;
     private const string StepDragFormat = "litemind/step-type";
-    /// <summary>卡片拖动排序的数据格式，值为卡片当前下标。</summary>
-    private const string StepMoveFormat = "litemind/step-move";
+    /// <summary>精简步进视图：只显示当前卡片与底部按钮行，窗口收缩到最小以减少遮挡。</summary>
+    private bool _compact;
+    /// <summary>精简视图下隐藏的顶部区域（标题、提示、积木箱）。</summary>
+    private readonly Control _headerPanel;
+    /// <summary>精简视图下隐藏的统一延时控件与分隔线。</summary>
+    private readonly Control _batchPanel;
+    private readonly Control _batchSeparator;
+    /// <summary>仅在精简视图显示的「展开」按钮：点它恢复完整窗口。</summary>
+    private readonly Button _expandButton;
+    /// <summary>锁状态切换入口：精简视图隐藏了锁图标，进入时需要自动解锁以便修正卡片。</summary>
+    private Action<bool>? _applyLock;
 
-    public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, IInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<string, Task<ProjectDoc>>? reloadLocal = null)
+    public FlowWindow(ProjectDoc project, ServerClient? server, Func<ProjectDoc, Task> runOnce, Action<string> log, IInputService? hooks = null, Func<ProjectDoc, Task<ProjectDoc>>? saveLocal = null, Func<string, Task<ProjectDoc>>? reloadLocal = null, ShortcutSettings? shortcuts = null)
     {
         _project = project;
         _server = server;
@@ -56,6 +75,7 @@ public sealed class FlowWindow : Window
         _runOnce = runOnce;
         _log = log;
         _hooks = hooks;
+        _shortcuts = (shortcuts ?? new ShortcutSettings()).Clone();
 
         Title = "积木流程 · " + project.Name;
         Icon = AppIcons.Window;
@@ -76,7 +96,7 @@ public sealed class FlowWindow : Window
         _titleText = title;
         var hint = new TextBlock
         {
-            Text = "点选卡片可执行当前动作；右下角依次为启用、找图、复制、删除、详情。默认锁定，点右下角锁图标解锁后才能编辑。",
+            Text = "点选卡片可执行当前动作；卡片右上角为上移 / 下移，右下角依次为启用、找图、复制、删除、详情。默认锁定，点积木箱右侧锁图标解锁后才能编辑。",
             FontSize = 12,
             Margin = new Thickness(0, 4, 0, 10),
             TextWrapping = TextWrapping.Wrap,
@@ -85,6 +105,7 @@ public sealed class FlowWindow : Window
         var header = new StackPanel();
         header.Children.Add(title);
         header.Children.Add(hint);
+        _headerPanel = header;
 
         // 积木箱：可插入其他动作卡片（插到当前选中卡片之后；没有选中则追加到末尾）。
         var toolbox = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -106,6 +127,9 @@ public sealed class FlowWindow : Window
             ["text"] = ("M4 7V5h16v2 M12 5v14 M9 19h6", "#7c3aed"),
             ["wait"] = ("M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16z M12 8v4l3 2", "#d97706"),
             ["mouse_home"] = ("M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16z M12 4v16 M4 12h16", "#0d9488"),
+            ["human_assist"] = ("M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7z M5 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1", "#b45309"),
+            ["human_input"] = ("M4 20h4L18 10a2.5 2.5 0 0 0-3.5-3.5L4 16.5V20z M14 8l2 2", "#4338ca"),
+            ["human_choice"] = ("M4 6h10 M4 12h10 M4 18h6 M16 16l2 2 4-4", "#be185d"),
         };
         foreach (var (type, label) in new[]
         {
@@ -114,7 +138,10 @@ public sealed class FlowWindow : Window
             ("hotkey", "快捷键"),
             ("text", "文本"),
             ("wait", "等待"),
-            ("mouse_home", "归零")
+            ("mouse_home", "归零"),
+            ("human_assist", "人工辅助"),
+            ("human_input", "人工输入"),
+            ("human_choice", "人工选择")
         })
         {
             var (data, stroke) = icons[type];
@@ -180,6 +207,17 @@ public sealed class FlowWindow : Window
             tile.PointerReleased += (_, _) => tile.Tag = null;
             toolbox.Children.Add(tile);
         }
+        // 锁定开关固定在积木箱这一行的最右侧；只禁用动作卡片，锁本身始终可点。
+        var lockButton = MakeIconButton(LockIconPath(true), "已锁定：点击解锁后可编辑", "#C0392B");
+        lockButton.Name = "LockButton";
+        lockButton.Margin = new Thickness(8, 0, 0, 4);
+        lockButton.VerticalAlignment = VerticalAlignment.Center;
+        // 行内布局：左侧积木卡片从左依次排列（放不下自动换行），右侧锁图标贴右对齐。
+        var toolboxRow = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(lockButton, Dock.Right);
+        toolboxRow.Children.Add(lockButton);
+        toolboxRow.Children.Add(toolbox);
+
         var toolboxBorder = new Border
         {
             Background = new SolidColorBrush(Color.Parse("#EAF0EC")),
@@ -188,7 +226,7 @@ public sealed class FlowWindow : Window
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(8, 6, 4, 2),
             Margin = new Thickness(0, 0, 0, 10),
-            Child = toolbox
+            Child = toolboxRow
         };
         header.Children.Add(toolboxBorder);
 
@@ -197,6 +235,7 @@ public sealed class FlowWindow : Window
             Content = _blocks,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
         };
+        _scroll = scroll;
 
         // 积木箱卡片可直接拖到流程列表的指定位置插入（拖到空白处追加到末尾）。
         foreach (var target in new Control[] { scroll, _blocks })
@@ -207,10 +246,10 @@ public sealed class FlowWindow : Window
         }
 
         // 底部工具条：图标按钮 + 悬浮提示，整合成一排。
-        var run = MakeIconButton("M8,5 L19,12 L8,19 Z", "执行当前选中的动作（仅验证这一步）· F5", "#FFFFFF", primary: true);
+        var run = MakeIconButton("M8,5 L19,12 L8,19 Z", $"执行当前选中的动作（仅验证这一步）· {_shortcuts.Get(ShortcutAction.ExecuteCurrent)}", "#FFFFFF", primary: true);
         run.Click += async (_, _) => await ExecuteSelectedAsync();
         // 步进：竖杠 + 播放三角，执行当前卡片后自动跳到下一张，便于逐步验证、随时修正。
-        var step = MakeIconButton("M5,4 L5,20 M8,5 L19,12 L8,19 Z", "步进：执行当前卡片后跳到下一张，逐步验证并随时修正 · F10（全局生效，焦点在目标程序上也能直接按）", "#FFFFFF", primary: true);
+        var step = MakeIconButton("M5,4 L5,20 M8,5 L19,12 L8,19 Z", $"步进：执行当前卡片后跳到下一张，逐步验证并随时修正 · {_shortcuts.Get(ShortcutAction.StepForward)}（全局生效，焦点在目标程序上也能直接按）", "#FFFFFF", primary: true);
         step.Click += async (_, _) => await StepForwardAsync();
         var pickAbsolute = MakeIconButton("M12,3 A9,9 0 1 0 12,21 A9,9 0 1 0 12,3 M12,7 V17 M7,12 H17", "拾取坐标：记录屏幕上的固定像素位置，窗口移动后位置不变", "#14201A");
         pickAbsolute.Click += (_, _) => PickPoint(false);
@@ -303,26 +342,31 @@ public sealed class FlowWindow : Window
         row.Children.Add(saveAs);
         row.Children.Add(separator);
         row.Children.Add(batchPanel);
+        _batchPanel = batchPanel;
+        _batchSeparator = separator;
 
-        // 右下角锁定开关：默认锁定，只有解锁后才能编辑卡片、积木箱与统一延时，避免误改。
-        var lockButton = MakeIconButton(LockIconPath(true), "已锁定：点击解锁后可编辑", "#C0392B");
-        lockButton.Name = "LockButton";
+        // 精简步进视图下才出现的「展开」按钮：一键恢复完整窗口，继续编辑其它卡片。
+        var expand = MakeIconButton("M4,9 V4 H9 M20,9 V4 H15 M4,15 V20 H9 M20,15 V20 H15", "退出精简步进视图：恢复完整窗口（显示全部卡片、积木箱与统一延时）", "#14201A");
+        expand.IsVisible = false;
+        expand.Click += (_, _) => SetCompactStepMode(false);
+        _expandButton = expand;
+        row.Children.Add(expand);
+
         var toolbar = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
             Margin = new Thickness(0, 12, 0, 0)
         };
         toolbar.Children.Add(row);
-        lockButton.Margin = new Thickness(8, 0, 0, 0);
-        Grid.SetColumn(lockButton, 1);
-        toolbar.Children.Add(lockButton);
 
         void ApplyLock(bool locked)
         {
             _locked = locked;
             _blocks.IsHitTestVisible = !locked;
-            toolboxBorder.IsEnabled = !locked;
-            toolboxBorder.Opacity = locked ? 0.55 : 1;
+            foreach (var tool in toolbox.Children.OfType<Button>().Where(button => !ReferenceEquals(button, lockButton)))
+            {
+                tool.IsEnabled = !locked;
+                tool.Opacity = locked ? 0.55 : 1;
+            }
             batchPanel.IsEnabled = !locked;
             batchPanel.Opacity = locked ? 0.55 : 1;
             pickAbsolute.IsEnabled = !locked;
@@ -332,9 +376,10 @@ public sealed class FlowWindow : Window
                 icon.Stroke = new SolidColorBrush(Color.Parse(locked ? "#C0392B" : "#12A56B"));
             }
             ToolTip.SetTip(lockButton, locked ? "已锁定：点击解锁后可编辑" : "已解锁：点击锁定，防止误改");
-            SetStatus(locked ? "已锁定，点击右下角锁图标解锁后可编辑卡片。" : "已解锁，可以编辑卡片，修改后记得保存。");
+            SetStatus(locked ? "已锁定，点击积木箱右侧锁图标解锁后可编辑卡片。" : "已解锁，可以编辑卡片，修改后记得保存。");
         }
         lockButton.Click += (_, _) => ApplyLock(!_locked);
+        _applyLock = ApplyLock;
 
         _status.Text = string.Empty;
         _status.FontSize = 12;
@@ -344,6 +389,7 @@ public sealed class FlowWindow : Window
 
         Closed += (_, _) =>
         {
+            _closed = true;
             var picker = _virtualPicker;
             _virtualPicker = null;
             picker?.Close();
@@ -358,6 +404,8 @@ public sealed class FlowWindow : Window
                 return;
             }
             _hooks.StepRequested += OnGlobalStepRequested;
+            // 多开流程窗时按窗口数开关热键：关掉其中一个不应影响其它窗口的 F10。
+            s_openWindows++;
             _hooks.StepHotkeyEnabled = true;
         };
         Closed += (_, _) =>
@@ -367,7 +415,8 @@ public sealed class FlowWindow : Window
                 return;
             }
             _hooks.StepRequested -= OnGlobalStepRequested;
-            _hooks.StepHotkeyEnabled = false;
+            s_openWindows = Math.Max(0, s_openWindows - 1);
+            _hooks.StepHotkeyEnabled = s_openWindows > 0;
         };
 
         // 积木流程页快捷键：F5 执行当前动作、F10 步进（与常见调试器习惯一致）。
@@ -431,6 +480,9 @@ public sealed class FlowWindow : Window
     {
         _blocks.Children.Clear();
         _cards.Clear();
+        _cardStyles.Clear();
+        // 步骤被增删（保存 / 重载 / 删除 / 撤销）后下标可能越界，渲染前统一收敛。
+        ClampSelection();
         if (_project.Steps.Count == 0)
         {
             _blocks.Children.Add(new TextBlock
@@ -439,6 +491,18 @@ public sealed class FlowWindow : Window
                 Foreground = new SolidColorBrush(Color.Parse("#66756D")),
                 Margin = new Thickness(6)
             });
+            return;
+        }
+
+        if (_compact)
+        {
+            // 精简步进视图只渲染当前卡片：长流程也不会把窗口撑高，避免遮挡目标程序。
+            var only = _selected >= 0 && _selected < _project.Steps.Count ? _selected : 0;
+            var current = _project.Steps[only];
+            current.Name = LocalizeName(current.Name);
+            var single = BuildCard(current, only, true);
+            _cards.Add(single);
+            _blocks.Children.Add(single);
             return;
         }
 
@@ -452,14 +516,93 @@ public sealed class FlowWindow : Window
         }
     }
 
-    /// <summary>把指定卡片滚动到可视区域，步进跳到下一张时让用户直接看到目标卡片的位置。</summary>
-    private void ScrollToCard(int index)
+    /// <summary>
+    /// 精简步进视图开关：开启时只保留当前卡片与底部按钮行，隐藏标题、提示、积木箱和统一延时，
+    /// 并把窗口高度收缩到内容大小，尽量少遮挡正在被调试的目标程序。
+    /// </summary>
+    private void SetCompactStepMode(bool compact)
     {
-        if (index < 0 || index >= _cards.Count)
+        if (_compact == compact)
         {
             return;
         }
-        _cards[index].BringIntoView();
+        _compact = compact;
+        _headerPanel.IsVisible = !compact;
+        _batchPanel.IsVisible = !compact;
+        _batchSeparator.IsVisible = !compact;
+        _expandButton.IsVisible = compact;
+        if (compact)
+        {
+            // 高度随内容收缩；宽度略窄但卡片字段仍能完整显示。
+            Width = 560;
+            MinWidth = 420;
+            MinHeight = 0;
+            // 卡片很高（展开详情）时也别让窗口顶出屏幕。
+            var screen = Screens.Primary;
+            MaxHeight = screen != null
+                ? Math.Max(220, screen.WorkingArea.Height / screen.Scaling - 80)
+                : 900;
+            SizeToContent = SizeToContent.Height;
+            // 精简视图隐藏了锁图标：自动解锁，保证边步进边修正当前卡片（坐标、找图、上下移）。
+            if (_locked)
+            {
+                _applyLock?.Invoke(false);
+            }
+            SetStatus("已进入精简步进视图：只显示当前卡片与按钮行，点右侧「展开」可恢复完整窗口。");
+        }
+        else
+        {
+            SizeToContent = SizeToContent.Manual;
+            MaxHeight = double.PositiveInfinity;
+            Width = 620;
+            Height = 680;
+            MinWidth = 520;
+            MinHeight = 520;
+            SetStatus("已恢复完整窗口。");
+        }
+        RenderBlocks();
+        ScrollToCard(_selected);
+    }
+
+    /// <summary>
+    /// 把指定卡片滚动到可视区顶部（留一点间距），让步进后的当前卡片完整显示。
+    /// BringIntoView 只做最小滚动，卡片经常卡在底部只露出半张，所以这里直接算偏移量。
+    /// </summary>
+    private void ScrollToCard(int index)
+    {
+        // 精简视图里只渲染了一张卡片，下标固定为 0。
+        if (_compact && _cards.Count > 0)
+        {
+            index = 0;
+        }
+        if (index < 0 || index >= _cards.Count || _scroll == null)
+        {
+            return;
+        }
+        var card = _cards[index];
+        // 等这一轮渲染/布局完成后再定位，否则拿到的还是旧坐标。
+        void Align(int retry)
+        {
+            var position = card.TranslatePoint(new Point(0, 0), _blocks);
+            var viewport = _scroll!.Viewport.Height;
+            var extent = _scroll.Extent.Height;
+            if (position == null || viewport <= 0 || extent <= 0)
+            {
+                // 布局还没算完：再等一轮；仍失败就退回最小滚动。
+                if (retry > 0)
+                {
+                    Dispatcher.UIThread.Post(() => Align(retry - 1), DispatcherPriority.Background);
+                }
+                else
+                {
+                    card.BringIntoView();
+                }
+                return;
+            }
+            var target = Math.Max(0, position.Value.Y - 6);
+            _scroll.Offset = new Vector(_scroll.Offset.X, Math.Min(target, Math.Max(0, extent - viewport)));
+        }
+        Dispatcher.UIThread.Post(() => Align(1), DispatcherPriority.Loaded);
     }
 
     /// <summary>构建单张卡片：名称栏配色、内联编辑字段、延时框与右键菜单，与服务器端编辑器保持一致。</summary>
@@ -524,7 +667,6 @@ public sealed class FlowWindow : Window
         };
 
         var mainRow = new WrapPanel { Orientation = Orientation.Horizontal };
-        mainRow.Children.Add(BuildDragGrip(index));
         mainRow.Children.Add(pill);
         mainRow.Children.Add(Cell(nameBox));
         foreach (var field in BuildFields(step, summary, pillText))
@@ -532,13 +674,33 @@ public sealed class FlowWindow : Window
             mainRow.Children.Add(field);
         }
 
-        // 类型标签也属于卡片头部，按住即可拖动排序。
-        pill.Cursor = new Cursor(StandardCursorType.SizeAll);
-        ToolTip.SetTip(pill, "按住卡片头部可拖动调整顺序");
-        WireDragHandle(pill, index);
+        // 上移 / 下移放在卡片右上角（靠右对齐）：不依赖拖拽，任何情况下都能调整顺序。
+        var moveButtons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(4, 0, 0, 0)
+        };
+        var up = MakeMiniButton("M12,6 V18 M6,12 L12,6 L18,12", "上移一张卡片", "#5C6B63");
+        up.IsEnabled = index > 0;
+        // 阻止冒泡到卡片：否则按下会先触发选中重绘，按钮在松手前被重建，点击丢失。
+        up.PointerPressed += (_, e) => e.Handled = true;
+        up.Click += (_, _) => MoveStep(index, index - 1);
+        moveButtons.Children.Add(up);
+        var down = MakeMiniButton("M12,6 V18 M6,12 L12,18 L18,12", "下移一张卡片", "#5C6B63");
+        down.IsEnabled = index < _project.Steps.Count - 1;
+        down.PointerPressed += (_, e) => e.Handled = true;
+        down.Click += (_, _) => MoveStep(index, index + 1);
+        moveButtons.Children.Add(down);
+
+        var headRow = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(moveButtons, Dock.Right);
+        headRow.Children.Add(moveButtons);
+        headRow.Children.Add(mainRow);
 
         var content = new StackPanel { Margin = new Thickness(8, 0, 0, 0) };
-        content.Children.Add(mainRow);
+        content.Children.Add(headRow);
         content.Children.Add(summary);
         content.Children.Add(BuildBottomRow(step, index, summary));
         if (_expanded.Contains(StepKey(step, index)))
@@ -583,11 +745,8 @@ public sealed class FlowWindow : Window
             HorizontalAlignment = HorizontalAlignment.Right
         });
 
-        // 卡片头部（编号 / 时长 / 累计信息栏）整块作为拖动把手，空白处也能按下拖动。
+        // 左侧信息栏只是展示编号与时长；卡片顺序统一用右上角的上移 / 下移按钮调整。
         meta.Background = Brushes.Transparent;
-        meta.Cursor = new Cursor(StandardCursorType.SizeAll);
-        ToolTip.SetTip(meta, "按住卡片头部（信息栏 / 类型标签 / ⠿）拖动，可调整卡片顺序");
-        WireDragHandle(meta, index);
 
         var metaSeparator = new Border
         {
@@ -626,63 +785,25 @@ public sealed class FlowWindow : Window
                 return;
             }
             _selected = index;
-            RenderBlocks();
+            // 只刷新选中样式：全量重建会让已打开的右键菜单变孤儿、输入框丢焦点，长流程还会卡顿。
+            ApplySelectionStyles();
             SetStatus($"已选中 #{index + 1} {StepTypeLabel(step)}，可拾取坐标或用当前鼠标位置校准。");
         };
+        _cardStyles.Add((card, accent));
         return card;
     }
 
-    /// <summary>卡片左侧的拖动把手图标：整个卡片头部（信息栏、类型标签、此把手）都可拖动排序。</summary>
-    private Control BuildDragGrip(int index)
+    /// <summary>按当前选中下标刷新每张卡片的背景与边框，不重建控件。</summary>
+    private void ApplySelectionStyles()
     {
-        var grip = new TextBlock
+        for (var i = 0; i < _cardStyles.Count; i++)
         {
-            Text = "⠿",
-            FontSize = 13,
-            Foreground = new SolidColorBrush(Color.Parse("#9AA6A0")),
-            Cursor = new Cursor(StandardCursorType.SizeAll),
-            Margin = new Thickness(0, 0, 6, 2),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        ToolTip.SetTip(grip, "按住卡片头部（左侧信息栏 / 类型标签 / 此把手）拖动，即可调整卡片顺序");
-        WireDragHandle(grip, index);
-        return grip;
-    }
-
-    /// <summary>把控件设为拖动把手：按下后移动超过阈值即开始拖拽排序，落点决定新的顺序。</summary>
-    private void WireDragHandle(Control handle, int index)
-    {
-        Point? start = null;
-        handle.PointerPressed += (_, e) =>
-        {
-            // 阻止冒泡到卡片：卡片按下会重建列表，正在拖动的把手会被移除导致拖拽失效。
-            e.Handled = true;
-            start = e.GetPosition(handle);
-            e.Pointer.Capture(handle);
-        };
-        handle.PointerMoved += async (_, e) =>
-        {
-            if (start is not Point origin)
-            {
-                return;
-            }
-            if (!e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed)
-            {
-                start = null;
-                return;
-            }
-            var now = e.GetPosition(handle);
-            if (Math.Abs(now.X - origin.X) + Math.Abs(now.Y - origin.Y) < 6)
-            {
-                return;
-            }
-            start = null;
-            e.Pointer.Capture(null);
-            var data = new DataObject();
-            data.Set(StepMoveFormat, index.ToString(CultureInfo.InvariantCulture));
-            await DragDrop.DoDragDrop(e, data, DragDropEffects.Move);
-        };
-        handle.PointerReleased += (_, _) => start = null;
+            var (card, accent) = _cardStyles[i];
+            var selected = _compact ? i == 0 : i == _selected;
+            card.Background = new SolidColorBrush(Blend(accent, Colors.White, selected ? 0.12 : 0.06));
+            card.BorderBrush = new SolidColorBrush(selected ? accent : Blend(accent, Color.Parse("#E1E8E4"), 0.35));
+            card.BorderThickness = new Thickness(selected ? 2 : 1);
+        }
     }
 
     /// <summary>找图定位开关（放大镜图标）：亮色=按录制模板微调落点，灰色=严格按录制坐标执行。</summary>
@@ -864,9 +985,25 @@ public sealed class FlowWindow : Window
         // 打开积木流程时主窗口会进入 mini 置顶模式，普通子窗口容易被积木流程压在下层，
         // 这里显式置顶，保证确认窗始终显示在积木流程之上。
         confirm.Topmost = true;
-        if (await confirm.ShowDialog<bool>(this))
+        bool confirmed;
+        try
         {
-            DeleteStep(index);
+            confirmed = await confirm.ShowDialog<bool>(this);
+        }
+        catch (Exception ex)
+        {
+            // 弹窗在流程窗已关闭 / 属主失效等情况下可能抛异常，
+            // 这里必须自行消化：async 事件处理器里的未捕获异常会让整个进程崩溃。
+            SetStatus("删除确认弹窗打开失败：" + ex.Message);
+            return;
+        }
+        if (confirmed)
+        {
+            // 等待确认期间流程可能被改动（重载 / 保存），删除前重新校验下标。
+            if (index >= 0 && index < _project.Steps.Count)
+            {
+                DeleteStep(index);
+            }
         }
     }
 
@@ -897,27 +1034,47 @@ public sealed class FlowWindow : Window
         }
 
         var locator = step.Locator;
+        var human = step.Type is "human_assist" or "human_input" or "human_choice";
+        if (human)
+        {
+            Line("提示", GetString(step.Params, "prompt", ""));
+            if (step.Type == "human_input")
+            {
+                Line("预填内容", GetString(step.Params, "default", ""));
+            }
+            if (step.Type == "human_choice")
+            {
+                Line("选项", ChoiceOptionsText(step.Params));
+            }
+            Line("目标坐标", HumanPointText(step).TrimStart(' ', '·', ' '));
+            Line("执行方式", step.Type == "human_assist"
+                ? "回放时先把光标移到目标坐标，再弹出置顶窗口；点「继续」后重新锁定键鼠执行下一张卡片"
+                : "回放时先点击坐标激活录入点，再弹窗录入；点「继续」后重新点击录入点并粘贴录入内容");
+        }
         var windowMode = locator?.Mode == "window";
-        Line("定位方式", windowMode ? "窗口相对" : "绝对坐标");
-        if (windowMode)
+        if (!human)
         {
-            Line("窗口标题", locator?.Window?.TitleRegex ?? "");
-            if (!string.IsNullOrWhiteSpace(locator?.Window?.ClassName))
+            Line("定位方式", windowMode ? "窗口相对" : "绝对坐标");
+            if (windowMode)
             {
-                Line("窗口类名", locator!.Window!.ClassName);
+                Line("窗口标题", locator?.Window?.TitleRegex ?? "");
+                if (!string.IsNullOrWhiteSpace(locator?.Window?.ClassName))
+                {
+                    Line("窗口类名", locator!.Window!.ClassName);
+                }
+                if (!string.IsNullOrWhiteSpace(locator?.Window?.Process))
+                {
+                    Line("进程名", locator!.Window!.Process);
+                }
+                Line("窗口偏移", $"{locator.Offset?.Dx ?? 0}, {locator.Offset?.Dy ?? 0}");
             }
-            if (!string.IsNullOrWhiteSpace(locator?.Window?.Process))
+            else
             {
-                Line("进程名", locator!.Window!.Process);
+                Line("绝对坐标", $"{locator?.Absolute?.X ?? 0}, {locator?.Absolute?.Y ?? 0}");
             }
-            Line("窗口偏移", $"{locator.Offset?.Dx ?? 0}, {locator.Offset?.Dy ?? 0}");
+            var template = GetString(step.Params, "template", "");
+            Line("找图参考", string.IsNullOrEmpty(template) ? "未录制参考图" : "已保存参考图，执行时自动校正落点");
         }
-        else
-        {
-            Line("绝对坐标", $"{locator?.Absolute?.X ?? 0}, {locator?.Absolute?.Y ?? 0}");
-        }
-        var template = GetString(step.Params, "template", "");
-        Line("找图参考", string.IsNullOrEmpty(template) ? "未录制参考图" : "已保存参考图，执行时自动校正落点");
         var onError = step.OnError;
         if (onError != null)
         {
@@ -961,9 +1118,9 @@ public sealed class FlowWindow : Window
         };
 
         _running = true;
-        SetStatus($"执行当前动作 #{_selected + 1} {StepTypeLabel(step)}…");
         try
         {
+            SetStatus($"执行当前动作 #{_selected + 1} {StepTypeLabel(step)}…");
             await RunSingleAsync(single);
             SetStatus("当前动作执行完成。");
         }
@@ -987,6 +1144,11 @@ public sealed class FlowWindow : Window
     /// </summary>
     private async Task StepForwardAsync()
     {
+        if (_closed)
+        {
+            // 窗口已关闭：不再执行任何键鼠注入，也不操作已销毁的控件。
+            return;
+        }
         if (_running)
         {
             SetStatus("正在执行，请稍候。");
@@ -1019,9 +1181,12 @@ public sealed class FlowWindow : Window
         var executedIndex = _selected;
 
         _running = true;
-        SetStatus($"步进执行 #{executedIndex + 1} {StepTypeLabel(step)}…");
         try
         {
+            // 步进调试自动切到精简视图：只留当前卡片和按钮行，减少对目标程序的遮挡。
+            SetCompactStepMode(true);
+            ScrollToCard(executedIndex);
+            SetStatus($"步进执行 #{executedIndex + 1} {StepTypeLabel(step)}…");
             await RunSingleAsync(single);
             // 执行成功后跳到下一张启用的卡片，便于继续验证或随时修正。
             var next = NextEnabledIndex(executedIndex + 1);
@@ -1059,6 +1224,20 @@ public sealed class FlowWindow : Window
     /// </summary>
     private async Task RunSingleAsync(ProjectDoc single)
     {
+        // 单步/调试属于人工操作：上报“人工任务中”，供服务端终端页展示。
+        ClientActivity.Set(ClientActivity.Manual, _project.Name);
+        try
+        {
+            await RunSingleCoreAsync(single);
+        }
+        finally
+        {
+            ClientActivity.Reset();
+        }
+    }
+
+    private async Task RunSingleCoreAsync(ProjectDoc single)
+    {
         // 只有键盘类动作（快捷键、文本）依赖前台窗口；鼠标类动作按坐标注入，不受焦点影响。
         var needsForeground = single.Steps.Count > 0 && single.Steps[0].Type is "hotkey" or "text";
         if (!needsForeground)
@@ -1091,12 +1270,18 @@ public sealed class FlowWindow : Window
         {
             return;
         }
-        if (e.Key == Key.F5 && e.KeyModifiers == KeyModifiers.None)
+        var pressed = AvaloniaShortcutKeys.Compose(e);
+        if (pressed == null)
+        {
+            return;
+        }
+        // 执行当前动作与步进都走快捷键设置里的绑定（默认 F5 / F10），避免与用户自定义冲突。
+        if (ShortcutKeys.Matches(_shortcuts.Get(ShortcutAction.ExecuteCurrent), pressed))
         {
             e.Handled = true;
             await ExecuteSelectedAsync();
         }
-        else if (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.None)
+        else if (ShortcutKeys.Matches(_shortcuts.Get(ShortcutAction.StepForward), pressed))
         {
             e.Handled = true;
             await StepForwardAsync();
@@ -1158,9 +1343,9 @@ public sealed class FlowWindow : Window
             return;
         }
         var step = _project.Steps[_selected];
-        if (step.Type is not ("click" or "drag" or "mouse_home"))
+        if (step.Type is not ("click" or "drag" or "mouse_home" or "text" or "human_assist" or "human_input" or "human_choice"))
         {
-            SetStatus("只有点击、拖动、鼠标归零节点支持坐标校准。");
+            SetStatus("只有点击、拖动、文本、鼠标归零、人工辅助 / 输入 / 选择节点支持坐标校准。");
             return;
         }
 
@@ -1357,7 +1542,12 @@ public sealed class FlowWindow : Window
             if (_saveLocal != null)
             {
                 _project.UpdatedAt = DateTimeOffset.Now;
-                _project = await _saveLocal(_project);
+                // 保存返回的是反序列化出来的新对象：整份替换会把「等待保存期间」用户刚改的
+                // 卡片内容丢掉，所以只同步服务端可能改写的元信息，步骤以本地对象为准。
+                var saved = await _saveLocal(_project);
+                _project.Id = saved.Id;
+                _project.UpdatedAt = saved.UpdatedAt;
+                ClampSelection();
                 RenderBlocks();
                 SetStatus("已保存到本地项目库。");
                 _log($"流程校准已保存：{_project.Name}");
@@ -1368,7 +1558,10 @@ public sealed class FlowWindow : Window
                 SetStatus("保存失败：未连接服务器且无本地项目。");
                 return;
             }
-            _project = await _server.UpdateProjectAsync(_project.Id, _project.Name, _project.Steps, CancellationToken.None);
+            var updated = await _server.UpdateProjectAsync(_project.Id, _project.Name, _project.Steps, CancellationToken.None);
+            _project.Id = updated.Id;
+            _project.UpdatedAt = updated.UpdatedAt;
+            ClampSelection();
             RenderBlocks();
             SetStatus("已保存到服务器。");
             _log($"流程校准已保存：{_project.Name}");
@@ -1379,12 +1572,19 @@ public sealed class FlowWindow : Window
         }
     }
 
+    /// <summary>步骤被增删后把选中下标收敛到合法范围，避免高亮/滚动指向越界卡片。</summary>
+    private void ClampSelection()
+    {
+        _selected = Math.Clamp(_selected, -1, _project.Steps.Count - 1);
+    }
+
     /// <summary>全局 F10 步进：键盘钩子线程回调，切回 UI 线程执行，执行中忽略重复触发。</summary>
     private void OnGlobalStepRequested()
     {
         Dispatcher.UIThread.Post(async () =>
         {
-            if (_running)
+            // 窗口关闭后排队到这里的热键回调直接忽略，不再执行真实键鼠注入。
+            if (_closed || _running)
             {
                 return;
             }
@@ -1401,7 +1601,17 @@ public sealed class FlowWindow : Window
             "输入新任务名称",
             "会用当前全部卡片创建新任务，原任务保持不变；另存后「保存」写入新任务。");
         dialog.Topmost = true;
-        var name = await dialog.ShowDialog<string?>(this);
+        string? name;
+        try
+        {
+            name = await dialog.ShowDialog<string?>(this);
+        }
+        catch (Exception ex)
+        {
+            // 弹窗异常不能抛进 async 事件处理器，否则会成为未捕获异常导致进程退出。
+            SetStatus("另存为弹窗打开失败：" + ex.Message);
+            return;
+        }
         if (string.IsNullOrWhiteSpace(name))
         {
             return;
@@ -1487,6 +1697,9 @@ public sealed class FlowWindow : Window
         "wait" => "#D97706",
         "mouse_home" => "#0D9488",
         "drag" => "#0891B2",
+        "human_assist" => "#B45309",
+        "human_input" => "#4338CA",
+        "human_choice" => "#BE185D",
         _ => "#64748B"
     };
 
@@ -1746,6 +1959,8 @@ public sealed class FlowWindow : Window
                     SetParam(step, "content", JsonSerializer.SerializeToElement(text));
                     summary.Text = Summary(step);
                 }, 200)));
+                // 带坐标的文本卡片会先点击输入点再粘贴；没坐标则直接输入到当前焦点。
+                fields.Add(HumanPointField(step, summary));
                 break;
             }
             case "hotkey":
@@ -1789,8 +2004,70 @@ public sealed class FlowWindow : Window
                 })));
                 break;
             }
+            case "human_assist":
+            {
+                fields.Add(InlineLabel("提示"));
+                fields.Add(Cell(MakeCommitBox(GetString(p, "prompt", ""), text =>
+                {
+                    SetParam(step, "prompt", JsonSerializer.SerializeToElement(text));
+                    summary.Text = Summary(step);
+                }, 220)));
+                fields.Add(HumanPointField(step, summary));
+                break;
+            }
+            case "human_input":
+            {
+                fields.Add(InlineLabel("提示"));
+                fields.Add(Cell(MakeCommitBox(GetString(p, "prompt", ""), text =>
+                {
+                    SetParam(step, "prompt", JsonSerializer.SerializeToElement(text));
+                    summary.Text = Summary(step);
+                }, 160)));
+                fields.Add(InlineLabel("预填"));
+                fields.Add(Cell(MakeCommitBox(GetString(p, "default", ""), text =>
+                {
+                    SetParam(step, "default", JsonSerializer.SerializeToElement(text));
+                    summary.Text = Summary(step);
+                }, 130)));
+                fields.Add(HumanPointField(step, summary));
+                break;
+            }
+            case "human_choice":
+            {
+                fields.Add(InlineLabel("提示"));
+                fields.Add(Cell(MakeCommitBox(GetString(p, "prompt", ""), text =>
+                {
+                    SetParam(step, "prompt", JsonSerializer.SerializeToElement(text));
+                    summary.Text = Summary(step);
+                }, 150)));
+                fields.Add(InlineLabel("选项"));
+                fields.Add(Cell(MakeCommitBox(GetString(p, "options", ""), text =>
+                {
+                    SetParam(step, "options", JsonSerializer.SerializeToElement(text));
+                    summary.Text = Summary(step);
+                }, 190)));
+                fields.Add(HumanPointField(step, summary));
+                break;
+            }
         }
         return fields;
+    }
+
+    /// <summary>人工节点的目标坐标：人工辅助把光标移到这里，人工输入/选择先点一下激活录入点。</summary>
+    private static Control HumanPointField(StepDoc step, TextBlock summary)
+    {
+        var fields = new List<Control> { InlineLabel("坐标") };
+        fields.Add(Cell(MakePointBox(step.Locator?.Absolute?.X ?? 0, step.Locator?.Absolute?.Y ?? 0, (x, y) =>
+        {
+            step.Locator ??= new LocatorDoc();
+            step.Locator.Absolute = new AbsoluteDoc { X = x, Y = y };
+            // 手动改坐标即视为精确坐标：清掉窗口偏移，避免执行时仍按窗口相对定位。
+            step.Locator.Mode = "absolute";
+            step.Locator.Window = null;
+            step.Locator.Offset = null;
+            summary.Text = Summary(step);
+        })));
+        return new WrapPanel { Children = { fields[0], fields[1] } };
     }
 
     private ContextMenu BuildMenu(StepDoc step, int index)
@@ -1891,28 +2168,18 @@ public sealed class FlowWindow : Window
 
     private void OnBlocksDragOver(object? sender, DragEventArgs e)
     {
-        var accepted = e.Data.Contains(StepDragFormat) || e.Data.Contains(StepMoveFormat);
-        e.DragEffects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
+        // 只接受从积木箱拖入的新卡片（插入）；卡片之间的顺序调整统一用上移 / 下移按钮。
+        e.DragEffects = e.Data.Contains(StepDragFormat) ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void OnBlocksDrop(object? sender, DragEventArgs e)
     {
-        var dropIndex = DropIndex(e.GetPosition(_blocks));
-        if (e.Data.Contains(StepMoveFormat) && e.Data.Get(StepMoveFormat) is string raw
-            && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var from))
-        {
-            // 卡片内部移动：从原位置移除后，落点下标需要相应前移一位。
-            var to = dropIndex > from ? dropIndex - 1 : dropIndex;
-            MoveStep(from, to);
-            e.Handled = true;
-            return;
-        }
         if (!e.Data.Contains(StepDragFormat) || e.Data.Get(StepDragFormat) is not string type || type.Length == 0)
         {
             return;
         }
-        InsertStepAt(type, dropIndex);
+        InsertStepAt(type, DropIndex(e.GetPosition(_blocks)));
         e.Handled = true;
     }
 
@@ -1983,6 +2250,20 @@ public sealed class FlowWindow : Window
                 step.Name = "鼠标归零";
                 step.Params["x"] = JsonSerializer.SerializeToElement(0);
                 step.Params["y"] = JsonSerializer.SerializeToElement(0);
+                break;
+            case "human_assist":
+                step.Name = "人工辅助";
+                step.Params["prompt"] = JsonSerializer.SerializeToElement("请人工完成操作后点击「继续」。");
+                break;
+            case "human_input":
+                step.Name = "人工输入";
+                step.Params["prompt"] = JsonSerializer.SerializeToElement("请录入内容，点击「继续」后自动输入到目标窗口。");
+                step.Params["default"] = JsonSerializer.SerializeToElement("");
+                break;
+            case "human_choice":
+                step.Name = "人工选择";
+                step.Params["prompt"] = JsonSerializer.SerializeToElement("请选择内容，点击「继续」后自动输入到目标窗口。");
+                step.Params["options"] = JsonSerializer.SerializeToElement("选项一|选项二");
                 break;
         }
         return step;
@@ -2080,20 +2361,24 @@ public sealed class FlowWindow : Window
 
     private static TextBox MakeNumberBox(int value, Action<int> commit, double width = 54)
     {
+        // 基准值随每次提交更新：否则「500 → 600 → 再改回 500」会被判定为没有变化而不提交，
+        // 界面显示 500 而模型仍是 600，保存后写入错误数值。
+        var current = value;
         TextBox? box = null;
-        box = MakeCommitBox(value.ToString(CultureInfo.InvariantCulture), text =>
+        box = MakeCommitBox(current.ToString(CultureInfo.InvariantCulture), text =>
         {
             if (int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
             {
-                if (parsed != value)
+                if (parsed != current)
                 {
+                    current = parsed;
                     commit(parsed);
                 }
                 box!.Text = parsed.ToString(CultureInfo.InvariantCulture);
             }
             else
             {
-                box!.Text = value.ToString(CultureInfo.InvariantCulture);
+                box!.Text = current.ToString(CultureInfo.InvariantCulture);
             }
         }, width);
         return box;
@@ -2102,6 +2387,9 @@ public sealed class FlowWindow : Window
     /// <summary>坐标输入框：横轴与纵轴合并为一个输入框，用中文逗号分隔。</summary>
     private static TextBox MakePointBox(int x, int y, Action<int, int> commit, double width = 118)
     {
+        // 同 MakeNumberBox：基准坐标要随提交更新，避免改回原值时不提交导致界面与模型不一致。
+        var currentX = x;
+        var currentY = y;
         TextBox? box = null;
         box = MakeCommitBox($"{x}，{y}", text =>
         {
@@ -2110,15 +2398,17 @@ public sealed class FlowWindow : Window
                 && int.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var nx)
                 && int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ny))
             {
-                if (nx != x || ny != y)
+                if (nx != currentX || ny != currentY)
                 {
+                    currentX = nx;
+                    currentY = ny;
                     commit(nx, ny);
                 }
                 box!.Text = $"{nx}，{ny}";
             }
             else
             {
-                box!.Text = $"{x}，{y}";
+                box!.Text = $"{currentX}，{currentY}";
             }
         }, width);
         return box;
@@ -2239,6 +2529,9 @@ public sealed class FlowWindow : Window
         "wait" => "等待",
         "mouse_home" => "归零",
         "drag" => "拖动",
+        "human_assist" => "人工辅助",
+        "human_input" => "人工输入",
+        "human_choice" => "人工选择",
         _ => type
     };
 
@@ -2277,6 +2570,17 @@ public sealed class FlowWindow : Window
                 return $"等待 {GetInt(p, "ms", 500)} ms";
             case "mouse_home":
                 return $"鼠标归零 ({GetInt(p, "x", 0)}, {GetInt(p, "y", 0)})";
+            case "human_assist":
+                return "人工辅助：" + Truncate(GetString(p, "prompt", ""), 24) + HumanPointText(step);
+            case "human_input":
+            {
+                var prefill = GetString(p, "default", "");
+                return "人工输入：" + Truncate(GetString(p, "prompt", ""), 20)
+                    + (prefill.Length > 0 ? " · 预填 " + Truncate(prefill, 10) : "")
+                    + HumanPointText(step);
+            }
+            case "human_choice":
+                return "人工选择：" + Truncate(ChoiceOptionsText(p), 24) + HumanPointText(step);
             default:
                 return step.Type;
         }
@@ -2336,6 +2640,27 @@ public sealed class FlowWindow : Window
 
     private static string Truncate(string value, int max) =>
         value.Length <= max ? value : value[..max] + "…";
+
+    /// <summary>人工选择的选项：兼容换行、竖线、分号分隔。</summary>
+    private static string[] SplitChoiceOptions(string raw)
+        => raw.Split(new[] { '\n', '\r', '|', ';', '；' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static string ChoiceOptionsText(Dictionary<string, JsonElement>? p)
+    {
+        var items = SplitChoiceOptions(GetString(p, "options", ""));
+        return items.Length == 0 ? "未配置选项" : string.Join(" | ", items);
+    }
+
+    /// <summary>人工节点的目标坐标摘要；未设置（0,0）时不显示。</summary>
+    private static string HumanPointText(StepDoc step)
+    {
+        var abs = step.Locator?.Absolute;
+        if (abs == null || (abs.X == 0 && abs.Y == 0))
+        {
+            return " · 未设置坐标";
+        }
+        return $" · ({abs.X},{abs.Y})";
+    }
 
     private static string NormalizeTitle(string title)
     {

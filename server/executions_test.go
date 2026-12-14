@@ -30,8 +30,8 @@ type executionTestEnv struct {
 	dataDir      string
 	aliceToken   string
 	bobToken     string
-	aliceClient  *Client
-	bobClient    *Client
+	aliceClient  Client
+	bobClient    Client
 	aliceProject *Project
 	bobProject   *Project
 	assignment   *Assignment
@@ -97,6 +97,7 @@ func newExecutionTestEnv(t *testing.T) *executionTestEnv {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /api/client/executions/{id}", app.authClient(app.handleClientStartExecution))
 	mux.HandleFunc("POST /api/client/executions/{id}/logs", app.authClient(app.handleClientExecutionLogs))
+	mux.HandleFunc("POST /api/client/executions/{id}/status", app.authClient(app.handleClientUpdateExecutionStatus))
 	mux.HandleFunc("POST /api/client/executions/{id}/finish", app.authClient(app.handleClientFinishExecution))
 	mux.HandleFunc("POST /api/client/assignments/{id}/ack", app.authClient(app.handleClientAckAssignment))
 	mux.HandleFunc("GET /download/client", app.authAPI(app.handleClientDownload))
@@ -342,6 +343,66 @@ func TestExecutionIdempotencyOrderingAndRestart(t *testing.T) {
 	loaded, ok := restarted.forClient(testExecutionID1, env.aliceClient.ID)
 	if !ok || loaded.Status != "failed" || len(loaded.Logs) != 3 || loaded.Logs[2].Message != "three" {
 		t.Fatalf("重启后执行记录或日志不完整: %+v", loaded)
+	}
+}
+
+func TestExecutionWaitingReviewAndResume(t *testing.T) {
+	env := newExecutionTestEnv(t)
+	w := env.startAlice(t, testExecutionID1, "remote", 2)
+	requireExecutionStatus(t, w, http.StatusOK)
+
+	w = env.request(t, http.MethodPost, "/api/client/assignments/"+env.assignment.ID+"/ack", env.aliceToken, "", map[string]any{"status": "waiting_review"})
+	requireExecutionStatus(t, w, http.StatusOK)
+	w = env.request(t, http.MethodPost, "/api/client/executions/"+testExecutionID1+"/status", env.aliceToken, "", map[string]any{
+		"status": "waiting_review", "error": "找图置信度不足",
+	})
+	requireExecutionStatus(t, w, http.StatusOK)
+	var waiting Execution
+	decodeExecutionResponse(t, w, &waiting)
+	if waiting.Status != "waiting_review" || waiting.Error != "找图置信度不足" || waiting.FinishedAt != nil {
+		t.Fatalf("人工复核状态不正确: %+v", waiting)
+	}
+
+	w = env.request(t, http.MethodPost, "/api/client/assignments/"+env.assignment.ID+"/ack", env.aliceToken, "", map[string]any{"status": "running"})
+	requireExecutionStatus(t, w, http.StatusOK)
+	w = env.request(t, http.MethodPost, "/api/client/executions/"+testExecutionID1+"/status", env.aliceToken, "", map[string]any{"status": "running"})
+	requireExecutionStatus(t, w, http.StatusOK)
+	var running Execution
+	decodeExecutionResponse(t, w, &running)
+	if running.Status != "running" || running.Error != "" || running.FinishedAt != nil {
+		t.Fatalf("恢复执行状态不正确: %+v", running)
+	}
+
+	w = env.request(t, http.MethodPost, "/api/client/executions/"+testExecutionID1+"/finish", env.aliceToken, "", map[string]any{"status": "completed"})
+	requireExecutionStatus(t, w, http.StatusOK)
+	w = env.request(t, http.MethodPost, "/api/client/assignments/"+env.assignment.ID+"/ack", env.aliceToken, "", map[string]any{"status": "done"})
+	requireExecutionStatus(t, w, http.StatusOK)
+	w = env.request(t, http.MethodPost, "/api/client/executions/"+testExecutionID1+"/status", env.aliceToken, "", map[string]any{"status": "waiting_review"})
+	requireExecutionStatus(t, w, http.StatusConflict)
+}
+
+func TestActiveClientStatusSources(t *testing.T) {
+	env := newExecutionTestEnv(t)
+	w := env.startAlice(t, testExecutionID1, "remote", 1)
+	requireExecutionStatus(t, w, http.StatusOK)
+
+	since := time.Now().Add(-5 * time.Minute)
+	if label := env.app.executions.activeClients(since)[env.aliceClient.ID]; label != "自动化任务中" {
+		t.Fatalf("执行记录未判定为任务中: %q", label)
+	}
+	if label := env.app.store.busyAssignments(since)[env.aliceClient.ID]; label == "" {
+		t.Fatalf("未结束的远程任务未判定为任务中")
+	}
+
+	w = env.request(t, http.MethodPost, "/api/client/executions/"+testExecutionID1+"/finish", env.aliceToken, "", map[string]any{"status": "completed"})
+	requireExecutionStatus(t, w, http.StatusOK)
+	w = env.request(t, http.MethodPost, "/api/client/assignments/"+env.assignment.ID+"/ack", env.aliceToken, "", map[string]any{"status": "done"})
+	requireExecutionStatus(t, w, http.StatusOK)
+	if label := env.app.executions.activeClients(since)[env.aliceClient.ID]; label != "" {
+		t.Fatalf("已结束的执行仍判定为任务中: %q", label)
+	}
+	if label := env.app.store.busyAssignments(since)[env.aliceClient.ID]; label != "" {
+		t.Fatalf("已结束的远程任务仍判定为任务中: %q", label)
 	}
 }
 

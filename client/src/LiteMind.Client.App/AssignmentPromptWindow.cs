@@ -55,7 +55,7 @@ public sealed class AssignmentPromptWindow : Window
         };
         var hint = new TextBlock
         {
-            Text = "开始执行后将锁定物理鼠标并接管键鼠，按 Esc 可随时停止并恢复鼠标。",
+            Text = "开始执行后将锁定物理键鼠，按停止快捷键（默认 Esc）可随时停止并恢复鼠标。",
             FontSize = 12,
             Margin = new Thickness(0, 10, 0, 0),
             TextWrapping = TextWrapping.Wrap,
@@ -126,6 +126,9 @@ public sealed class AssignmentPromptWindow : Window
 
         Closed += (_, _) =>
         {
+            // 窗口被 Alt+F4 / 应用退出关闭时也要停掉倒计时，
+            // 否则定时器会继续 Tick 并修改已经关闭的窗口控件。
+            _autoAcceptTimer?.Stop();
             if (_decided)
             {
                 return;

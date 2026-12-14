@@ -45,6 +45,27 @@ public interface IInputService : IDisposable
     /// <summary>执行自动化时锁定物理键鼠（仅放行程序注入的事件）。</summary>
     void SetMouseLock(bool enabled);
 
+    /// <summary>锁定物理键盘（仅放行程序注入的按键），用于人工节点继续后接管键鼠。</summary>
+    void SetKeyboardLock(bool enabled);
+
+    /// <summary>当前是否处于物理键盘锁定状态。</summary>
+    bool KeyboardLocked { get; }
+
+    /// <summary>应用全局快捷键配置（录制启停、停止、步进、录制中插入人工卡片）。</summary>
+    void SetShortcuts(ShortcutSettings shortcuts);
+
+    /// <summary>录制中按下插入人工卡片的快捷键后触发：录制已暂停，界面弹窗等人工完成后恢复。</summary>
+    event Action<HumanStepRequest>? HumanStepRecorded;
+
+    /// <summary>录制中按下「插入文本」快捷键后触发：文本卡片已插入，界面弹窗录入后写回卡片内容。</summary>
+    event Action<TextStepRequest>? TextStepRecorded;
+
+    /// <summary>人工操作完成，恢复录制（人工操作的耗时不计入下一张卡片的延时）。</summary>
+    void ResumeRecordingAfterHuman();
+
+    /// <summary>移除一张刚插入的录制卡片（例如文本卡片在弹窗里被取消）。</summary>
+    void RemoveRecordedStep(StepDoc step);
+
     void BeginClickPick();
     void CancelClickPick();
 }
@@ -109,4 +130,10 @@ public static class PlatformFactory
 
     /// <summary>是否已获得辅助功能/屏幕录制权限（Windows 恒为 true）。</summary>
     public static bool HasInputPermission => PlatformBackend.HasInputPermission;
+
+    /// <summary>记录当前前台窗口句柄：人工输入/人工选择继续后要把内容送回该窗口。</summary>
+    public static IntPtr GetForegroundWindow() => PlatformBackend.GetForegroundWindow();
+
+    /// <summary>把指定窗口重新激活到前台；返回是否成功。</summary>
+    public static bool ActivateWindow(IntPtr handle) => PlatformBackend.ActivateWindow(handle);
 }

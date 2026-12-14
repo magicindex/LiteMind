@@ -1,5 +1,5 @@
 using System;
-using System.Diagnostics;
+using System.Text;
 using System.Threading;
 
 namespace LiteMind.Client.App.Platform.Windows;
@@ -27,41 +27,43 @@ internal static class SingleInstance
         return null;
     }
 
-    /// <summary>把已在运行的客户端窗口带到前台（最多等待约 3 秒，等它完成启动）。</summary>
+    /// <summary>把已在运行的客户端窗口带到前台（最多等待约 3 秒，等它完成启动），并明确提示已有实例。</summary>
     public static void ActivateExistingWindow()
     {
-        var processName = Process.GetCurrentProcess().ProcessName;
         var self = Environment.ProcessId;
         for (var attempt = 0; attempt < 15; attempt++)
         {
-            foreach (var process in Process.GetProcessesByName(processName))
+            var handle = FindMainWindow(self);
+            if (handle != IntPtr.Zero)
             {
-                if (process.Id == self)
-                {
-                    continue;
-                }
-                var handle = FindMainWindow((uint)process.Id);
-                if (handle != IntPtr.Zero)
-                {
-                    if (Win32.IsIconic(handle))
-                    {
-                        Win32.ShowWindow(handle, Win32.SW_RESTORE);
-                    }
-                    Win32.SetForegroundWindow(handle);
-                    return;
-                }
+                // 不只处理最小化：托盘隐藏窗口也要通过 ShowWindow 恢复。
+                Win32.ShowWindow(handle, Win32.SW_RESTORE);
+                Win32.SetForegroundWindow(handle);
+                break;
             }
             Thread.Sleep(200);
         }
+        Win32.MessageBox(
+            IntPtr.Zero,
+            "已有一个 LiteMind 实例正在运行，已尝试切换到该窗口。\n若仍未看到窗口，请检查系统托盘，或退出旧实例后重新启动。",
+            "弱机智能 LiteMind",
+            Win32.MB_OK | Win32.MB_ICONINFORMATION | Win32.MB_SETFOREGROUND);
     }
 
-    private static IntPtr FindMainWindow(uint processId)
+    /// <summary>按主窗口标题跨版本查找；不能按 EXE 文件名，否则每个版本号都会被当成不同程序。</summary>
+    private static IntPtr FindMainWindow(int selfProcessId)
     {
         var result = IntPtr.Zero;
         Win32.EnumWindows((hWnd, _) =>
         {
             Win32.GetWindowThreadProcessId(hWnd, out var pid);
-            if (pid != processId || !Win32.IsWindowVisible(hWnd) || Win32.GetWindow(hWnd, Win32.GW_OWNER) != IntPtr.Zero)
+            if (pid == selfProcessId || Win32.GetWindow(hWnd, Win32.GW_OWNER) != IntPtr.Zero)
+            {
+                return true;
+            }
+            var title = new StringBuilder(128);
+            Win32.GetWindowText(hWnd, title, title.Capacity);
+            if (!string.Equals(title.ToString(), "弱机智能 LiteMind", StringComparison.Ordinal))
             {
                 return true;
             }

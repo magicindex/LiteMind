@@ -24,9 +24,13 @@ public sealed class MacInputService : IInputService
     /// <summary>kCGKeyboardEventKeycode。</summary>
     private const uint KeyboardKeycodeField = 9;
 
-    private const ushort KeyCodeF9 = 0x65;
-    private const ushort KeyCodeF10 = 0x6D;
     private const ushort KeyCodeEscape = 0x35;
+
+    /// <summary>CGEventFlags：修饰键位掩码。</summary>
+    private const ulong FlagShift = 0x20000;
+    private const ulong FlagControl = 0x40000;
+    private const ulong FlagAlternate = 0x80000;
+    private const ulong FlagCommand = 0x100000;
 
     private readonly object _gate = new();
     private readonly List<StepDoc> _steps = new();
@@ -38,8 +42,16 @@ public sealed class MacInputService : IInputService
     private IntPtr _runLoop;
     private Thread? _thread;
     private volatile bool _recording;
+    /// <summary>人工节点弹窗期间暂停录制：人工自己的键鼠操作不进入流程。</summary>
+    private volatile bool _recordingPaused;
     private volatile bool _pickingClick;
     private volatile bool _mouseLocked;
+    private volatile bool _keyboardLocked;
+    /// <summary>当前快捷键绑定（动作 → 键码 + 修饰键），保存设置后整体替换。</summary>
+    private volatile Dictionary<ShortcutAction, MacHotkey> _boundShortcuts = new();
+    /// <summary>同一按键连续触发去抖，避免长按重复插入卡片。</summary>
+    private long _lastShortcutTick;
+    private ushort _lastShortcutCode;
     private volatile bool _swallowNextUp;
     private StepDoc? _lastStep;
     private long _lastTick;
@@ -65,6 +77,10 @@ public sealed class MacInputService : IInputService
     public event Action? StepRequested;
     public event Action<int, int>? ClickPicked;
     public event Action? ClickPickCancelled;
+    /// <summary>录制中按下插入人工卡片的快捷键后触发：录制已暂停，界面弹窗等人工完成后调用 ResumeRecordingAfterHuman。</summary>
+    public event Action<HumanStepRequest>? HumanStepRecorded;
+    /// <summary>录制中按下「插入文本」快捷键后触发：文本卡片已插入，界面弹窗录入后写回卡片内容。</summary>
+    public event Action<TextStepRequest>? TextStepRecorded;
 
     public bool ExecutionActive { get; set; }
     public bool StepHotkeyEnabled { get; set; }
@@ -180,6 +196,18 @@ public sealed class MacInputService : IInputService
             return IntPtr.Zero;
         }
 
+        // 键盘锁定：除「停止执行」快捷键外吞掉所有物理按键，注入的按键上面已放行。
+        if (_keyboardLocked && (type is MacNative.CGEventKeyDown or MacNative.CGEventKeyUp))
+        {
+            var lockedKey = (ushort)MacNative.CGEventGetIntegerValueField(eventRef, KeyboardKeycodeField);
+            var stopBound = _boundShortcuts.TryGetValue(ShortcutAction.StopExecution, out var stopHotkey)
+                            && MatchesHotkey(stopHotkey, lockedKey, MacNative.CGEventGetFlags(eventRef));
+            if (!stopBound)
+            {
+                return IntPtr.Zero;
+            }
+        }
+
         var point = MacGeometry.ToPixels(MacNative.CGEventGetLocation(eventRef));
 
         if (_pickingClick)
@@ -274,42 +302,316 @@ public sealed class MacInputService : IInputService
 
     private IntPtr HandleKeyDown(ushort keyCode, IntPtr eventRef)
     {
-        if (keyCode == KeyCodeF9)
+        // 全局快捷键统一走可配置绑定：录制启停、停止、步进、录制中插入人工卡片。
+        var handled = DispatchShortcut(keyCode, MacNative.CGEventGetFlags(eventRef));
+        if (handled == 1)
         {
-            ToggleRecordingRequested?.Invoke();
-            return eventRef;
-        }
-        if (keyCode == KeyCodeF10 && StepHotkeyEnabled)
-        {
-            // 吞掉按键，避免触发目标程序自己的功能键行为。
-            StepRequested?.Invoke();
             return IntPtr.Zero;
         }
-        if (keyCode == KeyCodeEscape)
+        if (handled == 2)
         {
-            if (_pickingClick)
-            {
-                _pickingClick = false;
-                ClickPickCancelled?.Invoke();
-                return IntPtr.Zero;
-            }
-            if (_recording)
-            {
-                StopRecordingRequested?.Invoke();
-                return IntPtr.Zero;
-            }
-            if (ExecutionActive)
-            {
-                StopRequested?.Invoke();
-                return IntPtr.Zero;
-            }
+            return eventRef;
+        }
+        if (keyCode == KeyCodeEscape && _pickingClick)
+        {
+            _pickingClick = false;
+            ClickPickCancelled?.Invoke();
+            return IntPtr.Zero;
         }
 
-        if (_recording)
+        if (_recording && !_recordingPaused)
         {
             OnKeyDown(keyCode);
         }
         return eventRef;
+    }
+
+    /// <summary>快捷键分发：0=未匹配，1=已处理并吞掉按键，2=已处理但放行按键。</summary>
+    private int DispatchShortcut(ushort keyCode, ulong flags)
+    {
+        var bound = _boundShortcuts;
+        foreach (var action in ShortcutCatalog.All)
+        {
+            if (!bound.TryGetValue(action, out var hotkey) || !MatchesHotkey(hotkey, keyCode, flags))
+            {
+                continue;
+            }
+            var now = Environment.TickCount64;
+            if (keyCode == _lastShortcutCode && now - _lastShortcutTick < 250)
+            {
+                return 1; // 长按产生的重复按键：吞掉，不重复执行
+            }
+            _lastShortcutCode = keyCode;
+            _lastShortcutTick = now;
+            return TriggerShortcut(action);
+        }
+        return 0;
+    }
+
+    private int TriggerShortcut(ShortcutAction action)
+    {
+        switch (action)
+        {
+            case ShortcutAction.ToggleRecording:
+                ToggleRecordingRequested?.Invoke();
+                return 2;
+            case ShortcutAction.StopExecution:
+                if (_recording)
+                {
+                    StopRecordingRequested?.Invoke();
+                    return 1;
+                }
+                if (ExecutionActive)
+                {
+                    StopRequested?.Invoke();
+                    return 1;
+                }
+                return 0;
+            case ShortcutAction.StepForward:
+                if (StepHotkeyEnabled)
+                {
+                    StepRequested?.Invoke();
+                    return 1;
+                }
+                return 0;
+            case ShortcutAction.InsertHumanAssist:
+            case ShortcutAction.InsertHumanInput:
+            case ShortcutAction.InsertHumanChoice:
+                if (_recording && !_recordingPaused)
+                {
+                    InsertHumanStep(action);
+                    return 1;
+                }
+                return 0;
+            case ShortcutAction.InsertText:
+                if (_recording && !_recordingPaused)
+                {
+                    InsertTextStep();
+                    return 1;
+                }
+                return 0;
+            default:
+                return 0; // 新建录制是主窗口内快捷键
+        }
+    }
+
+    /// <summary>录制过程中按快捷键插入一张人工卡片：记录当前光标坐标作为目标点，并暂停录制等人工操作。</summary>
+    private void InsertHumanStep(ShortcutAction action)
+    {
+        var (type, name, prompt) = action switch
+        {
+            ShortcutAction.InsertHumanInput => ("human_input", "人工输入", "请录入内容，点击「录入完成」后自动粘贴到录入点。"),
+            ShortcutAction.InsertHumanChoice => ("human_choice", "人工选择", "请选择内容，点击「录入完成」后自动粘贴到录入点。"),
+            _ => ("human_assist", "人工辅助", "请人工完成操作后点击「录入完成」继续录制。")
+        };
+        // 用户先点到需要人工处理的坐标再按快捷键：用当前光标位置作为该卡片的目标点。
+        var cursorEvent = MacNative.CGEventCreate(IntPtr.Zero);
+        var cursor = MacGeometry.ToPixels(MacNative.CGEventGetLocation(cursorEvent));
+        MacNative.CFRelease(cursorEvent);
+        LocatorDoc locator;
+        lock (_gate)
+        {
+            // 刚刚那一下点击只是用来定位光标（人工辅助 / 录入点），把它合并进人工卡片，避免回放时多点一次。
+            var absorbed = TryAbsorbPendingClick(cursor.X, cursor.Y);
+            locator = absorbed?.Locator ?? CreateLocator(new PendingClick(
+                cursor.X,
+                cursor.Y,
+                "left",
+                Environment.TickCount64,
+                _windows.GetAtPoint(cursor.X, cursor.Y)));
+        }
+        var parameters = new Dictionary<string, JsonElement>
+        {
+            ["prompt"] = JsonSerializer.SerializeToElement(prompt)
+        };
+        var options = Array.Empty<string>();
+        if (type == "human_input")
+        {
+            parameters["default"] = JsonSerializer.SerializeToElement("");
+        }
+        else if (type == "human_choice")
+        {
+            parameters["options"] = JsonSerializer.SerializeToElement("选项一|选项二");
+            options = new[] { "选项一", "选项二" };
+        }
+        var step = new StepDoc
+        {
+            Id = NextId(),
+            Type = type,
+            Name = name,
+            Enabled = true,
+            Locator = locator,
+            Params = parameters,
+            Timing = new TimingDoc { DelayMs = 1000, AfterMs = 0 }
+        };
+        AddStep(step, Environment.TickCount64);
+        // 弹窗期间不录制人工自己的操作，点「录入完成」后再恢复录制。
+        _recordingPaused = true;
+        ActionReported?.Invoke($"已插入「{name}」卡片（{cursor.X}, {cursor.Y}），录制已暂停");
+        HumanStepRecorded?.Invoke(new HumanStepRequest(
+            type,
+            name,
+            prompt,
+            "",
+            options,
+            cursor.X,
+            cursor.Y));
+    }
+
+    /// <summary>人工操作完成：继续录制，从当前时刻重新计算下一张卡片的间隔。</summary>
+    public void ResumeRecordingAfterHuman()
+    {
+        _recordingPaused = false;
+        lock (_gate)
+        {
+            _lastTick = Environment.TickCount64;
+        }
+    }
+
+    /// <summary>录制中按文本快捷键：插入一张待填内容的文本卡片（提交后把内容粘贴到输入点）并暂停录制。</summary>
+    private void InsertTextStep()
+    {
+        var cursorEvent = MacNative.CGEventCreate(IntPtr.Zero);
+        var cursor = MacGeometry.ToPixels(MacNative.CGEventGetLocation(cursorEvent));
+        MacNative.CFRelease(cursorEvent);
+        LocatorDoc locator;
+        lock (_gate)
+        {
+            var absorbed = TryAbsorbPendingClick(cursor.X, cursor.Y);
+            locator = absorbed?.Locator ?? CreateLocator(new PendingClick(
+                cursor.X,
+                cursor.Y,
+                "left",
+                Environment.TickCount64,
+                _windows.GetAtPoint(cursor.X, cursor.Y)));
+        }
+        var step = new StepDoc
+        {
+            Id = NextId(),
+            Type = "text",
+            Name = "文本",
+            Enabled = true,
+            Locator = locator,
+            Params = new Dictionary<string, JsonElement>
+            {
+                ["content"] = JsonSerializer.SerializeToElement(""),
+                ["via"] = JsonSerializer.SerializeToElement("paste")
+            },
+            Timing = new TimingDoc { DelayMs = 1000, AfterMs = 0 }
+        };
+        AddStep(step, Environment.TickCount64);
+        _recordingPaused = true;
+        ActionReported?.Invoke($"已插入文本卡片（{cursor.X}, {cursor.Y}），录制已暂停，等待录入内容");
+        TextStepRecorded?.Invoke(new TextStepRequest(step, cursor.X, cursor.Y));
+    }
+
+    /// <summary>移除一张刚插入的录制卡片（文本弹窗被取消时使用）。</summary>
+    public void RemoveRecordedStep(StepDoc step)
+    {
+        lock (_gate)
+        {
+            var index = _steps.IndexOf(step);
+            if (index < 0)
+            {
+                return;
+            }
+            _steps.RemoveAt(index);
+            _lastStep = _steps.Count > 0 ? _steps[^1] : null;
+            _lastTick = Environment.TickCount64;
+            StepCountChanged?.Invoke(_steps.Count);
+        }
+    }
+
+    /// <summary>
+    /// 插入人工卡片前吸收掉刚刚用来定位的那一下点击（3 秒内、落点在光标 8 像素内）。
+    /// 这一下点击只是给人工节点选坐标，不应作为回放时的真实点击。
+    /// </summary>
+    private StepDoc? TryAbsorbPendingClick(int x, int y)
+    {
+        if (_steps.Count == 0)
+        {
+            return null;
+        }
+        var last = _steps[^1];
+        var abs = last.Locator?.Absolute;
+        if (last.Type != "click" || abs == null
+            || Math.Abs(abs.X - x) > 8 || Math.Abs(abs.Y - y) > 8
+            || Environment.TickCount64 - _lastTick > 3000)
+        {
+            return null;
+        }
+        _steps.RemoveAt(_steps.Count - 1);
+        _lastStep = _steps.Count > 0 ? _steps[^1] : null;
+        _lastTick = Environment.TickCount64;
+        StepCountChanged?.Invoke(_steps.Count);
+        return last;
+    }
+
+    private readonly record struct MacHotkey(ushort Code, bool Ctrl, bool Shift, bool Alt, bool Win);
+
+    private static bool MatchesHotkey(MacHotkey hotkey, ushort keyCode, ulong flags)
+    {
+        if (hotkey.Code != keyCode)
+        {
+            return false;
+        }
+        return ((flags & FlagControl) != 0) == hotkey.Ctrl
+               && ((flags & FlagShift) != 0) == hotkey.Shift
+               && ((flags & FlagAlternate) != 0) == hotkey.Alt
+               && ((flags & FlagCommand) != 0) == hotkey.Win;
+    }
+
+    /// <summary>把规范化后的绑定文本解析成 macOS 键码 + 修饰键。</summary>
+    private static bool TryParseHotkey(string? binding, out MacHotkey hotkey)
+    {
+        hotkey = default;
+        if (!ShortcutKeys.TryNormalize(binding, out var normalized, out _))
+        {
+            return false;
+        }
+        var parts = normalized.Split('+');
+        if (!KeyCodesByNormalizedName.Value.TryGetValue(parts[^1], out var code))
+        {
+            return false;
+        }
+        hotkey = new MacHotkey(code, parts.Contains("Ctrl"), parts.Contains("Shift"), parts.Contains("Alt"), parts.Contains("Win"));
+        return true;
+    }
+
+    /// <summary>规范化键名 → 键码（由 KeyNames 反查生成，便于与录制时的键名保持一致）。</summary>
+    private static readonly Lazy<Dictionary<string, ushort>> KeyCodesByNormalizedName = new(BuildKeyCodeMap);
+
+    private static Dictionary<string, ushort> BuildKeyCodeMap()
+    {
+        var map = new Dictionary<string, ushort>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in KeyNames)
+        {
+            if (pair.Value is "win" or "shift" or "alt" or "ctrl")
+            {
+                continue;
+            }
+            var canonical = pair.Value switch
+            {
+                "esc" => "Esc",
+                "enter" => "Enter",
+                "tab" => "Tab",
+                "space" => "Space",
+                "backspace" => "Backspace",
+                "delete" => "Delete",
+                "insert" => "Insert",
+                "home" => "Home",
+                "end" => "End",
+                "pageup" => "PageUp",
+                "pagedown" => "PageDown",
+                "up" => "Up",
+                "down" => "Down",
+                "left" => "Left",
+                "right" => "Right",
+                _ => pair.Value.ToUpperInvariant()
+            };
+            map[canonical] = pair.Key;
+        }
+        return map;
     }
 
     public void StartRecording(bool insertHomeStep = false)
@@ -326,6 +628,7 @@ public sealed class MacInputService : IInputService
             ResetClickDetection();
             _lastTextWarning = DateTime.MinValue;
             _recording = true;
+            _recordingPaused = false;
             if (insertHomeStep)
             {
                 // 勾选“录制前鼠标归零”时，首张卡片固定为鼠标归零节点。
@@ -369,6 +672,7 @@ public sealed class MacInputService : IInputService
         lock (_gate)
         {
             _recording = false;
+            _recordingPaused = false;
             _pendingClick = null;
             _pressed.Clear();
             ResetClickDetection();
@@ -404,12 +708,36 @@ public sealed class MacInputService : IInputService
 
     public void SetMouseLock(bool enabled) => _mouseLocked = enabled;
 
+    /// <summary>人工节点继续后锁定物理键盘：只放行 Esc 与程序注入的按键。</summary>
+    public void SetKeyboardLock(bool enabled) => _keyboardLocked = enabled;
+
+    public bool KeyboardLocked => _keyboardLocked;
+
+    /// <summary>应用快捷键配置：解析成「键码 + 修饰键」匹配表，事件回调里只做查表匹配。</summary>
+    public void SetShortcuts(ShortcutSettings shortcuts)
+    {
+        var snapshot = (shortcuts ?? new ShortcutSettings()).Clone();
+        var bound = new Dictionary<ShortcutAction, MacHotkey>();
+        foreach (var action in ShortcutCatalog.All)
+        {
+            if (TryParseHotkey(snapshot.Get(action), out var hotkey))
+            {
+                bound[action] = hotkey;
+            }
+        }
+        _boundShortcuts = bound;
+    }
+
     public void BeginClickPick() => _pickingClick = true;
 
     public void CancelClickPick() => _pickingClick = false;
 
     private void CaptureMouseDown(int x, int y, string button)
     {
+        if (_recordingPaused)
+        {
+            return;
+        }
         if (MacWindowLocator.IsOwnProcessAtPoint(x, y))
         {
             return;
@@ -426,6 +754,10 @@ public sealed class MacInputService : IInputService
     {
         var pending = _pendingClick;
         _pendingClick = null;
+        if (_recordingPaused)
+        {
+            return;
+        }
         if (pending == null || pending.Button != button)
         {
             return;
@@ -653,6 +985,10 @@ public sealed class MacInputService : IInputService
 
     private void ReportMove(int x, int y)
     {
+        if (_recordingPaused)
+        {
+            return;
+        }
         var now = Environment.TickCount64;
         if (now - _lastMoveReportTick < 250)
         {
@@ -749,7 +1085,9 @@ public sealed class MacInputService : IInputService
     public void Dispose()
     {
         _recording = false;
+        _recordingPaused = false;
         _mouseLocked = false;
+        _keyboardLocked = false;
         var runLoop = _runLoop;
         if (runLoop != IntPtr.Zero)
         {

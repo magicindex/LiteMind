@@ -42,8 +42,19 @@ public sealed record WindowInfo(
     string ClassName,
     string Process);
 
-/// <summary>屏幕找图结果，Score 为平均像素误差（0 表示完全一致）。</summary>
-public sealed record MatchResult(int X, int Y, double Score);
+/// <summary>
+/// 屏幕找图结果。Score 为相似度分数（0 表示完全一致，越大越不像）；Scale 为命中的模板尺度；
+/// Ambiguous 为 true 表示附近存在另一个几乎同样相似的目标（第二候选见 SecondX/Y/Score）。
+/// </summary>
+public sealed record MatchResult(
+    int X,
+    int Y,
+    double Score,
+    double Scale = 1.0,
+    bool Ambiguous = false,
+    int SecondX = 0,
+    int SecondY = 0,
+    double SecondScore = 0);
 
 public interface IScreenMatcher
 {

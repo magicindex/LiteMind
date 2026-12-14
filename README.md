@@ -6,10 +6,10 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows / macOS 客�
 
 | 组件 | 当前版本 | 安装包 |
 | --- | --- | --- |
-| Windows 客户端（x64，自包含单文件） | 2026.12.12.58 | [LiteMind.Client-2026.12.12.58-win-x64.exe](dist/LiteMind.Client-2026.12.12.58-win-x64.exe) |
+| Windows 客户端（x64，自包含单文件） | 2026.12.14.84 | [LiteMind-2026.12.14.84-win-x64.exe](dist/LiteMind-2026.12.14.84-win-x64.exe) |
 | macOS 客户端（Intel x64，.app） | 2026.12.12.59 | [LiteMind-2026.12.12.59-osx-x64.zip](dist/LiteMind-2026.12.12.59-osx-x64.zip) |
-| 飞牛 fnOS 服务端（x86_64） | 0.1.17 | [cyberzero.litemind-0.1.17.fpk](dist/cyberzero.litemind-0.1.17.fpk) |
-| Docker 服务端镜像（x86_64） | 0.1.17 | `ghcr.io/magicindex/litemind:0.1.17`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
+| 飞牛 fnOS 服务端（x86_64） | 0.1.24 | [cyberzero.litemind-0.1.24.fpk](dist/cyberzero.litemind-0.1.24.fpk) |
+| Docker 服务端镜像（x86_64） | 0.1.24 | `ghcr.io/magicindex/litemind:0.1.24`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
 
 也可以访问仓库的 [Releases](https://github.com/magicindex/LiteMind/releases) 页面下载已发布版本。
 
@@ -18,13 +18,13 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows / macOS 客�
 Windows 客户端：
 
 ```text
-2D5AD656A4B1A256A00ED08EEB6AAE0FDF16C916B898A49D4740216F31D63B2B
+C8ADFD77EFAD4BA344534E1D10AAC856FF37DF5799500DA1A70A95F8933741BA
 ```
 
 飞牛 fnOS 安装包：
 
 ```text
-3F3A1C2D9CDA9D9E9B1AB63FEBB1E98D15A3A83836AAED26FC58D0E7CA057391
+9272D15ECD41B38953CF607C04015C8D04308F366A6BDCA085A3B48391A64234
 ```
 
 macOS 客户端：
@@ -69,11 +69,11 @@ macOS 客户端：
 
 ### Windows 客户端
 
-1. 下载 `LiteMind.Client-2026.12.12.58-win-x64.exe`（单文件自包含）。
+1. 下载 `LiteMind-2026.12.14.84-win-x64.exe`（单文件自包含）。
 2. 双击运行，无需单独安装 .NET 运行时。
 3. 仅在单机使用时可直接新建或选择本地项目；需要远程任务时，填写服务器地址并连接。
 
-常用快捷键：`F9` 开始/停止录制，`Esc` 停止录制或执行，`Ctrl+N` 新建录制。
+常用快捷键：`F9` 开始/停止录制，`Esc` 停止录制或执行，`Ctrl+N` 新建录制；录制中 `F2` / `F3` / `F4` 插入人工辅助 / 人工输入 / 人工选择卡片，`F6` 弹窗录入文本并自动粘贴到输入点。所有快捷键可在客户端「快捷键」设置页自定义，保存前自动检测冲突。
 
 ### macOS 客户端
 
@@ -88,7 +88,7 @@ macOS 客户端：
 
 ### 飞牛 fnOS 服务端
 
-1. 在飞牛应用中心选择手动安装，上传 `cyberzero.litemind-0.1.17.fpk`。
+1. 在飞牛应用中心选择手动安装，上传 `cyberzero.litemind-0.1.24.fpk`。
 2. 安装完成后，从飞牛桌面打开「弱机智能 LiteMind」。
 3. 服务端默认端口为 `7801`；客户端（Windows / macOS）连接地址通常为 `http://飞牛IP:7801`。
 4. 在网页管理端创建、编辑并保存项目，再选择在线客户端下发执行。
@@ -102,7 +102,7 @@ macOS 客户端：
 
 ```dotenv
 LITEMIND_ADMIN_PASSWORD=你的强密码
-TAG=0.1.17
+TAG=0.1.24
 ```
 
 3. 启动：
@@ -194,14 +194,32 @@ docker-compose.yml      Docker 一键部署配置
 
 ## 更新记录
 
+### 2026-12-14 · 服务端 0.1.24 / 客户端 2026.12.14.84
+
+- 找图算法由 MAE 重写为 ZNCC（零均值归一化互相关），采用梯度粗筛前 16 候选 + ZNCC ±2 精排的两段式搜索，并加入 1.0/0.9/1.1/0.8/1.25 多尺度兜底，纯色区域自动跳过，显著降低误配率。
+- 表格行定位：执行期记住每张卡片的命中点作为后续搜索锚点，锚点失效时回退录制坐标；距离先验改为横向 0.12/px、纵向 0.05/px 的同列优先策略，容忍行上移。
+- 步进（F10）自动切换精简视图：隐藏标题、提示、积木箱与统一延时，只渲染当前卡片，新增「展开」按钮恢复；上移/下移按钮移到卡片右上角，取消鼠标拖动排序，仅保留按钮与右键菜单排序，避免误触。
+- 高精度人工复核弹窗新增「修正坐标」：弹出全屏虚拟鼠标浮层定位到当前落点，拖动点击并回车确认后写回绝对坐标、关闭该卡找图并自动继续执行，Esc 取消则重新弹复核。
+- 找图故障弹窗新增「关闭找图并继续」按钮：仅对找图故障出现，点击后把该卡片 findImage 置为 false 并继续执行。
+- 稳定性修复：执行收尾 reporter.Dispose 阻塞 UI 改为异步 DisposeAsync；人工「退出任务」后不再继续执行，修复循环重复弹窗；找图移出 UI 线程并加锁串行化缓冲区复用；虚拟鼠标浮层捕获丢失/失焦自动取消，避免 await 挂起；关窗后拦截排队的 F10 回调与步进执行；选中卡片只更新样式而非整页重绘，消除卡顿与右键菜单孤儿；项目 Id 白名单防路径穿越；主窗口隐藏时先还原再弹认证窗，避免屏幕外弹窗。
+- 服务端加固：分页 page 上限与 int64 偏移防溢出 panic；login/register/heartbeat 加 MaxBytesReader；HTTP Server 加 WriteTimeout/IdleTimeout；用户列表与执行记录改为锁内取快照、锁外写响应；register/heartbeat/clientByToken 返回 Client 值副本消除数据竞争；logs 清理与追加统一锁顺序，消除丢日志竞态。
+- Windows 录制钩子加入耗时监控（>150ms 记日志），窗口定位加入 pid→进程名 60s 缓存。
+
 ### 2026-12-13 · macOS 客户端 2026.12.12.59
 
 - 新增 macOS 客户端（Intel x64）：LaunchServices 启动 + 文件锁单实例，覆盖层、窗口定位与开机自启均按 macOS 原生方式实现。
-- 客户端平台层抽象为 `IInputService` / `IWindowProbe` / `IOverlay` 与 `PlatformFactory`，Windows 行为不变；找图算法（灰度 + 积分图 + MAE）跨平台复用，仅替换抓屏来源。
+- 客户端平台层抽象为 `IInputService` / `IWindowProbe` / `IOverlay` 与 `PlatformFactory`，Windows 行为不变；找图算法跨平台复用，仅替换抓屏来源。
 - macOS 侧基于 P/Invoke 实现：`CGDisplayCreateImage` 截屏找图、`CGEvent` 注入键鼠、`CGEventTap` 录制、`CGWindowListCopyWindowInfo` 定位窗口，剪贴板走 `pbcopy` / `pbpaste`。
 - 覆盖层使用 `NSWindow setIgnoresMouseEvents:` + 悬浮层级实现点击穿透，设置前先校验对象类名，避免 Objective-C 异常导致崩溃。
 - 修复 macOS 光标隐藏导致的主线程死循环：`CGDisplayHideCursor` 返回 `CGError`（成功为 0），此前的 `while (>= 0)` 写法会让点击、拖动回放卡死界面。
 - 修复截图区域越界时的坐标错位：搜索区域越过屏幕边缘时，按裁剪块在原请求区域中的相对位置绘制并对其余部分填 0，避免找图在屏幕边缘返回偏移或错误命中。
+
+### 2026-12-13 · 服务端 0.1.18 ~ 0.1.23 / 客户端 2026.12.12.59 ~ 2026.12.13.70
+
+- 执行记录新增当前执行卡片号与执行命令，日志保留卡片号前缀，并兼容旧客户端日志上报。
+- 管理后台新增高级页面，预留服务器视觉识别、执行环境校验、异常恢复与多终端协同调度能力。
+- 新增客户端快捷键自定义设置页，可修改全部快捷键，保存前自动检测冲突，保存后立即生效。
+- 执行日志改为环形缓冲与限频上报，降低长循环执行的内存增长。
 
 ### 2026-12-12 · 服务端 0.1.17 / 客户端 2026.12.12.58
 

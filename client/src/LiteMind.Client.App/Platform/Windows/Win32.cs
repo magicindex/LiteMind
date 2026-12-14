@@ -49,6 +49,12 @@ internal static class Win32
     // 单实例：找到已有窗口并把它带到前台。
     public const int SW_RESTORE = 9;
     public const uint GW_OWNER = 4;
+    public const uint MB_OK = 0x00000000;
+    public const uint MB_ICONINFORMATION = 0x00000040;
+    public const uint MB_SETFOREGROUND = 0x00010000;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int MessageBox(IntPtr hWnd, string lpText, string lpCaption, uint uType);
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
@@ -296,6 +302,10 @@ internal static class Win32
 
     [DllImport("user32.dll")]
     public static extern short VkKeyScan(char ch);
+
+    /// <summary>读取按键当前物理状态（最高位为 1 表示按下），用于匹配快捷键的修饰键。</summary>
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool OpenClipboard(IntPtr hWndNewOwner);

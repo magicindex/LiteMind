@@ -25,15 +25,26 @@ public sealed class AvaloniaCountdownOverlay : IOverlay
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Dispatcher.UIThread.Post(() =>
         {
-            CountdownStarted?.Invoke();
-            var window = new CountdownWindow(
-                x, y, Math.Max(1, delayMs), ct, completion,
-                p => CountdownProgress?.Invoke(p),
-                () => CountdownEnded?.Invoke());
-            window.Show();
+            try
+            {
+                CountdownStarted?.Invoke();
+                var window = new CountdownWindow(
+                    x, y, Math.Max(1, delayMs), ct, completion,
+                    p => CountdownProgress?.Invoke(p),
+                    () => CountdownEnded?.Invoke());
+                window.Show();
+            }
+            catch (Exception ex)
+            {
+                // 浮层创建/显示失败必须把异常回传给调用方：否则 completion 永远不会完成，
+                // 执行会永久卡在等待倒计时（界面看起来像“卡死”）。
+                completion.TrySetException(ex);
+            }
         });
         await completion.Task;
     }
+
+    private readonly List<ClickEffectWindow> _clickEffects = new();
 
     public Task ShowClickAsync(int x, int y, CancellationToken ct)
     {
@@ -45,7 +56,16 @@ public sealed class AvaloniaCountdownOverlay : IOverlay
                 completion.TrySetResult(false);
                 return;
             }
+            // 动效只是反馈，不允许反过来拖慢自动化。最多保留两个进行中的点击窗，
+            // 快速循环时直接省略多出来的动效，避免原生窗口与定时器持续堆积。
+            if (_clickEffects.Count >= 2)
+            {
+                completion.TrySetResult(true);
+                return;
+            }
             var window = new ClickEffectWindow(x, y, completion);
+            _clickEffects.Add(window);
+            window.Closed += (_, _) => _clickEffects.Remove(window);
             window.Show();
         });
         // 不阻塞调用方：点击动效在后台播放，执行流程继续。
@@ -85,9 +105,16 @@ public sealed class AvaloniaCountdownOverlay : IOverlay
     {
         Dispatcher.UIThread.Post(() =>
         {
-            _cursorArrow?.Close();
-            _cursorArrow = new CursorArrowWindow();
-            _cursorArrow.Show();
+            // 箭头窗口长期复用：每次移动卡片都新建/销毁原生窗口会造成句柄、渲染资源与 GC 抖动。
+            if (_cursorArrow == null)
+            {
+                _cursorArrow = new CursorArrowWindow();
+                _cursorArrow.Show();
+            }
+            else
+            {
+                _cursorArrow.ResumeFollow();
+            }
         });
     }
 
@@ -96,8 +123,8 @@ public sealed class AvaloniaCountdownOverlay : IOverlay
     {
         Dispatcher.UIThread.Post(() =>
         {
-            _cursorArrow?.Close();
-            _cursorArrow = null;
+            // 只暂停跟随并隐藏，保留下次复用；整个进程最多一个箭头窗口。
+            _cursorArrow?.PauseFollow();
         });
     }
 
@@ -113,6 +140,13 @@ public sealed class AvaloniaCountdownOverlay : IOverlay
         }
         Dispatcher.UIThread.Post(() =>
         {
+            // 高频快捷键/文本节点只保留最近两个提示，新提示到来时立即回收最旧窗口。
+            while (_keyHints.Count >= 2)
+            {
+                var oldest = _keyHints[0];
+                _keyHints.RemoveAt(0);
+                oldest.Close();
+            }
             var window = new KeyHintWindow(text.Trim(), style, position, Math.Max(200, durationMs));
             window.Closed += (_, _) => _keyHints.Remove(window);
             _keyHints.Add(window);
@@ -165,6 +199,8 @@ public sealed class AvaloniaCountdownOverlay : IOverlay
             Opened += OnOpened;
             Closed += (_, _) =>
             {
+                // 窗口被外部关闭时也要停掉 16ms 定时器，否则会一直空转并继续更新已关闭的控件。
+                _timer.Stop();
                 _onEnd?.Invoke();
                 _completion.TrySetResult(true);
             };
@@ -546,7 +582,32 @@ public sealed class AvaloniaCountdownOverlay : IOverlay
             Closed += OnClosed;
         }
 
-        private void OnOpened(object? sender, EventArgs e)
+        private void OnOpened(object? sender, EventArgs e) => StartFollowing();
+
+        /// <summary>复用已隐藏的箭头窗口：重置方向滤波状态并重新开始跟随。</summary>
+        public void ResumeFollow()
+        {
+            _lastX = -1;
+            _lastY = -1;
+            _smDx = 0;
+            _smDy = 0;
+            _arrow.Opacity = 0;
+            if (!IsVisible)
+            {
+                Show();
+            }
+            StartFollowing();
+        }
+
+        /// <summary>暂停跟随并隐藏窗口，但保留原生窗口供下一次鼠标移动复用。</summary>
+        public void PauseFollow()
+        {
+            _timer.Stop();
+            RestoreRealCursor();
+            Hide();
+        }
+
+        private void StartFollowing()
         {
             ApplyClickThrough();
             HideRealCursor();

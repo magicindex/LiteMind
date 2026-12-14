@@ -23,6 +23,26 @@ public static class LocalProjectStore
 
     private static string FilePathOf(string id) => Path.Combine(FolderPath, id + ".json");
 
+    /// <summary>
+    /// 项目 Id 只允许字母、数字、下划线与短横线：服务器下发 / 导入的 Id 若含
+    /// 路径分隔符或 ..，会被拼成库目录之外的路径，导致读写错位置甚至删除任意文件。
+    /// </summary>
+    private static bool IsValidId(string id)
+    {
+        if (string.IsNullOrEmpty(id) || id.Length > 128)
+        {
+            return false;
+        }
+        foreach (var c in id)
+        {
+            if (!char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_')
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /// <summary>列出全部本地项目，按更新时间倒序。损坏文件自动跳过。</summary>
     public static List<ProjectDoc> List()
     {
@@ -57,7 +77,7 @@ public static class LocalProjectStore
     /// <summary>读取单个本地项目；不存在或损坏返回 null。</summary>
     public static ProjectDoc? Get(string id)
     {
-        if (string.IsNullOrEmpty(id))
+        if (!IsValidId(id))
         {
             return null;
         }
@@ -80,8 +100,9 @@ public static class LocalProjectStore
     /// touchTimestamp=false 用于从服务器同步：保留服务器的更新时间，避免覆盖比较失效。</summary>
     public static void Save(ProjectDoc project, bool touchTimestamp = true)
     {
-        if (string.IsNullOrWhiteSpace(project.Id))
+        if (!IsValidId(project.Id))
         {
+            // 非法 Id（含路径字符）不落盘到奇怪位置，直接换成新生成的 Id。
             project.Id = Guid.NewGuid().ToString("N");
         }
         var now = DateTimeOffset.Now;
@@ -122,7 +143,7 @@ public static class LocalProjectStore
     /// <summary>删除本地项目文件。返回是否实际删除。</summary>
     public static bool Delete(string id)
     {
-        if (string.IsNullOrEmpty(id))
+        if (!IsValidId(id))
         {
             return false;
         }

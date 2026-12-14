@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,25 +44,6 @@ type ExecutionLog struct {
 
 // Execution 独立持久化在 executions/{id}.json，Logs 仅用于详情响应和磁盘存储。
 type Execution struct {
-	ID           string         `json:"id"`
-	Owner        string         `json:"owner"`
-	ClientID     string         `json:"clientId"`
-	ClientName   string         `json:"clientName"`
-	ProjectID    string         `json:"projectId"`
-	ProjectName  string         `json:"projectName"`
-	AssignmentID string         `json:"assignmentId"`
-	Source       string         `json:"source"`
-	Loops        int            `json:"loops"`
-	Status       string         `json:"status"`
-	Error        string         `json:"error"`
-	StartedAt    time.Time      `json:"startedAt"`
-	FinishedAt   *time.Time     `json:"finishedAt"`
-	UpdatedAt    time.Time      `json:"updatedAt"`
-	Logs         []ExecutionLog `json:"logs"`
-}
-
-// ExecutionSummary 用于列表响应，避免加载结果中返回完整日志。
-type ExecutionSummary struct {
 	ID           string     `json:"id"`
 	Owner        string     `json:"owner"`
 	ClientID     string     `json:"clientId"`
@@ -76,7 +58,33 @@ type ExecutionSummary struct {
 	StartedAt    time.Time  `json:"startedAt"`
 	FinishedAt   *time.Time `json:"finishedAt"`
 	UpdatedAt    time.Time  `json:"updatedAt"`
-	LogCount     int        `json:"logCount"`
+	// 当前执行卡片由客户端日志中的 [卡片 当前/总数] 前缀解析，旧客户端没有该前缀时保持零值。
+	CurrentCard      int            `json:"currentCard,omitempty"`
+	CurrentCardTotal int            `json:"currentCardTotal,omitempty"`
+	CurrentCommand   string         `json:"currentCommand,omitempty"`
+	Logs             []ExecutionLog `json:"logs"`
+}
+
+// ExecutionSummary 用于列表响应，避免加载结果中返回完整日志。
+type ExecutionSummary struct {
+	ID               string     `json:"id"`
+	Owner            string     `json:"owner"`
+	ClientID         string     `json:"clientId"`
+	ClientName       string     `json:"clientName"`
+	ProjectID        string     `json:"projectId"`
+	ProjectName      string     `json:"projectName"`
+	AssignmentID     string     `json:"assignmentId"`
+	Source           string     `json:"source"`
+	Loops            int        `json:"loops"`
+	Status           string     `json:"status"`
+	Error            string     `json:"error"`
+	StartedAt        time.Time  `json:"startedAt"`
+	FinishedAt       *time.Time `json:"finishedAt"`
+	UpdatedAt        time.Time  `json:"updatedAt"`
+	LogCount         int        `json:"logCount"`
+	CurrentCard      int        `json:"currentCard,omitempty"`
+	CurrentCardTotal int        `json:"currentCardTotal,omitempty"`
+	CurrentCommand   string     `json:"currentCommand,omitempty"`
 }
 
 type executionStore struct {
@@ -202,21 +210,24 @@ func cloneExecution(e *Execution) *Execution {
 
 func summarizeExecution(e *Execution) ExecutionSummary {
 	return ExecutionSummary{
-		ID:           e.ID,
-		Owner:        e.Owner,
-		ClientID:     e.ClientID,
-		ClientName:   e.ClientName,
-		ProjectID:    e.ProjectID,
-		ProjectName:  e.ProjectName,
-		AssignmentID: e.AssignmentID,
-		Source:       e.Source,
-		Loops:        e.Loops,
-		Status:       e.Status,
-		Error:        e.Error,
-		StartedAt:    e.StartedAt,
-		FinishedAt:   e.FinishedAt,
-		UpdatedAt:    e.UpdatedAt,
-		LogCount:     len(e.Logs),
+		ID:               e.ID,
+		Owner:            e.Owner,
+		ClientID:         e.ClientID,
+		ClientName:       e.ClientName,
+		ProjectID:        e.ProjectID,
+		ProjectName:      e.ProjectName,
+		AssignmentID:     e.AssignmentID,
+		Source:           e.Source,
+		Loops:            e.Loops,
+		Status:           e.Status,
+		Error:            e.Error,
+		StartedAt:        e.StartedAt,
+		FinishedAt:       e.FinishedAt,
+		UpdatedAt:        e.UpdatedAt,
+		LogCount:         len(e.Logs),
+		CurrentCard:      e.CurrentCard,
+		CurrentCardTotal: e.CurrentCardTotal,
+		CurrentCommand:   e.CurrentCommand,
 	}
 }
 
@@ -346,6 +357,7 @@ func (s *executionStore) appendLogs(id, clientID string, logs []ExecutionLog) (i
 
 	updated := cloneExecution(e)
 	updated.Logs = append(updated.Logs, logs...)
+	updateExecutionCurrentCard(updated, logs)
 	updated.UpdatedAt = time.Now()
 	if err := s.saveLocked(updated); err != nil {
 		return 0, err
@@ -356,6 +368,52 @@ func (s *executionStore) appendLogs(id, clientID string, logs []ExecutionLog) (i
 
 func executionFinished(status string) bool {
 	return status == "completed" || status == "failed" || status == "canceled"
+}
+
+var executionCardLogPattern = regexp.MustCompile(`^\[卡片\s+(\d+)/(\d+)\]\s*(.*)$`)
+
+// updateExecutionCurrentCard 从最新上报日志提取卡片号与命令。
+// 卡片号放在日志文本中而不是新增上报协议字段，旧服务端可直接展示，旧客户端也能被新服务端兼容。
+func updateExecutionCurrentCard(e *Execution, logs []ExecutionLog) {
+	for _, entry := range logs {
+		matches := executionCardLogPattern.FindStringSubmatch(entry.Message)
+		if matches == nil {
+			continue
+		}
+		card, cardErr := strconv.Atoi(matches[1])
+		total, totalErr := strconv.Atoi(matches[2])
+		if cardErr != nil || totalErr != nil || card < 1 || total < 1 {
+			continue
+		}
+		e.CurrentCard = card
+		e.CurrentCardTotal = total
+		e.CurrentCommand = strings.TrimSpace(matches[3])
+	}
+}
+
+func (s *executionStore) setStatus(id, clientID, status, errorMessage string) (*Execution, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.byID[id]
+	if !ok || e.ClientID != clientID {
+		return nil, errExecutionNotFound
+	}
+	if executionFinished(e.Status) {
+		return nil, errExecutionConflict
+	}
+	if e.Status == status && e.Error == errorMessage {
+		return cloneExecution(e), nil
+	}
+	updated := cloneExecution(e)
+	updated.Status = status
+	updated.Error = errorMessage
+	updated.FinishedAt = nil
+	updated.UpdatedAt = time.Now()
+	if err := s.saveLocked(updated); err != nil {
+		return nil, err
+	}
+	s.byID[id] = updated
+	return cloneExecution(updated), nil
 }
 
 func (s *executionStore) finish(id, clientID, status, errorMessage string) (*Execution, error) {
@@ -409,6 +467,33 @@ func (s *executionStore) cancel(id string) (*Execution, error) {
 	return cloneExecution(updated), nil
 }
 
+// activeClients 返回近期仍在执行的客户端及其任务类型标签。
+// 只要存在 running/waiting_review 且近期有更新的执行记录就算任务中，
+// 这样即使是还没上报活动状态的旧客户端也能正确显示。
+func (s *executionStore) activeClients(since time.Time) map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	out := map[string]string{}
+	for _, e := range s.byID {
+		if e.Status != "running" && e.Status != "waiting_review" {
+			continue
+		}
+		if e.ClientID == "" || e.UpdatedAt.Before(since) {
+			continue
+		}
+		if _, ok := out[e.ClientID]; ok {
+			continue
+		}
+		if e.Source == "remote" {
+			out[e.ClientID] = "自动化任务中"
+		} else {
+			out[e.ClientID] = "人工任务中"
+		}
+	}
+	return out
+}
+
 func (s *executionStore) list(filter executionListFilter, page, pageSize int) ([]ExecutionSummary, int) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -444,10 +529,12 @@ func (s *executionStore) list(filter executionListFilter, page, pageSize int) ([
 		return matched[i].StartedAt.After(matched[j].StartedAt)
 	})
 	total := len(matched)
-	start := (page - 1) * pageSize
-	if start >= total {
+	// 用 int64 计算偏移：page 即使被放大也不会溢出成负数导致切片越界 panic。
+	start64 := int64(page-1) * int64(pageSize)
+	if start64 >= int64(total) {
 		return []ExecutionSummary{}, total
 	}
+	start := int(start64)
 	end := start + pageSize
 	if end > total {
 		end = total
@@ -535,9 +622,12 @@ func (s *executionStore) cleanupStale(now time.Time, offline map[string]bool) in
 		if e.UpdatedAt.After(cutoff) {
 			continue // 近期有日志更新，仍在正常运行
 		}
-		if !offline[e.ClientID] {
-			continue // 客户端仍在线，可能是长等待步骤，不误杀
+		state, known := offline[e.ClientID]
+		if known && !state {
+			continue // 明确在线：可能是长等待步骤，不误杀
 		}
+		// 客户端记录不存在（7 天未上线被清理，或服务停机过久）时按离线处理，
+		// 否则这类执行会永远停在“执行中”直到保留期把它删掉。
 		updated := cloneExecution(e)
 		finished := now
 		updated.Status = "failed"
@@ -753,6 +843,37 @@ func (a *App) handleClientExecutionLogs(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "logCount": count, "nextSeq": count + 1})
 }
 
+func (a *App) handleClientUpdateExecutionStatus(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !validExecutionID(id) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "执行 ID 不合法"})
+		return
+	}
+	var req struct {
+		Status string `json:"status"`
+		Error  string `json:"error"`
+	}
+	if !decodeExecutionRequest(w, r, &req) {
+		return
+	}
+	status := strings.ToLower(strings.TrimSpace(req.Status))
+	if status != "running" && status != "waiting_review" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "status 只能为 running/waiting_review"})
+		return
+	}
+	clientID, _, _, ok := a.clientActor(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "token 无效"})
+		return
+	}
+	e, err := a.executions.setStatus(id, clientID, status, req.Error)
+	if err != nil {
+		writeExecutionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
 func (a *App) handleClientFinishExecution(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !validExecutionID(id) {
@@ -828,7 +949,7 @@ func parsePositiveQueryInt(r *http.Request, name string, defaultValue, maximum i
 }
 
 func (a *App) handleListExecutions(w http.ResponseWriter, r *http.Request) {
-	page, err := parsePositiveQueryInt(r, "page", 1, 0)
+	page, err := parsePositiveQueryInt(r, "page", 1, 100000)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return

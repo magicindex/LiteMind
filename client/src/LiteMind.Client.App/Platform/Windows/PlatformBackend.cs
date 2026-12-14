@@ -60,7 +60,13 @@ internal static class PlatformBackend
         var style = Win32.GetWindowLongPtr(handle, Win32.GWL_EXSTYLE).ToInt64();
         style |= Win32.WS_EX_TOOLWINDOW;
         Win32.SetWindowLongPtr(handle, Win32.GWL_EXSTYLE, new IntPtr(style));
-        Win32.SetWindowPos(handle, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+        // 只改窗口层级，不动位置和尺寸：拾取窗已按虚拟屏原点定位，
+        // 漏掉 SWP_NOMOVE 会被强制挪到物理 (0,0)，副屏在主屏左侧/上方时整块坐标错位。
+        Win32.SetWindowPos(
+            handle,
+            Win32.HWND_TOPMOST,
+            0, 0, 0, 0,
+            Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
     }
 
     /// <summary>ShowCursor 是计数器语义：一直调到目标状态为止。</summary>
@@ -81,4 +87,20 @@ internal static class PlatformBackend
     }
 
     public static bool HasInputPermission => true;
+
+    public static IntPtr GetForegroundWindow() => Win32.GetForegroundWindow();
+
+    /// <summary>把目标窗口重新激活到前台（最小化时先还原）。</summary>
+    public static bool ActivateWindow(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return false;
+        }
+        if (Win32.IsIconic(handle))
+        {
+            Win32.ShowWindow(handle, Win32.SW_RESTORE);
+        }
+        return Win32.SetForegroundWindow(handle);
+    }
 }
