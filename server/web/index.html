@@ -413,6 +413,8 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 @media (max-width: 700px) {
   /* 手机端不展示「客户端」安装包模块：标签与面板一并隐藏 */
   .tab-btn[data-tab="packages"], #tab-packages { display: none; }
+  /* 手机端隐藏顶栏「下载客户端」按钮及平台下拉，避免窄屏挤出横向滚动 */
+  .download-split { display: none; }
   /* 项目卡片改为自适应高度：标题、任务信息、操作按钮分行排列，长文本换行不截断 */
   .project-item { height: auto; grid-template-rows: auto auto; padding: 10px 12px; }
   .pc-top { flex-wrap: wrap; align-items: flex-start; }
