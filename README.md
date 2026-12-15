@@ -8,8 +8,8 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows / macOS 客�
 | --- | --- | --- |
 | Windows 客户端（x64，自包含单文件） | 2026.12.14.84 | [LiteMind-2026.12.14.84-win-x64.exe](dist/LiteMind-2026.12.14.84-win-x64.exe) |
 | macOS 客户端（Intel x64，.app） | 2026.12.12.59 | [LiteMind-2026.12.12.59-osx-x64.zip](dist/LiteMind-2026.12.12.59-osx-x64.zip) |
-| 飞牛 fnOS 服务端（x86_64） | 0.1.27 | [cyberzero.litemind-0.1.27.fpk](dist/cyberzero.litemind-0.1.27.fpk) |
-| Docker 服务端镜像（x86_64） | 0.1.27 | `ghcr.io/magicindex/litemind:0.1.27`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
+| 飞牛 fnOS 服务端（x86_64） | 0.1.28 | [cyberzero.litemind-0.1.28.fpk](dist/cyberzero.litemind-0.1.28.fpk) |
+| Docker 服务端镜像（x86_64） | 0.1.28 | `ghcr.io/magicindex/litemind:0.1.28`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
 
 也可以访问仓库的 [Releases](https://github.com/magicindex/LiteMind/releases) 页面下载已发布版本。
 
@@ -24,7 +24,7 @@ C8ADFD77EFAD4BA344534E1D10AAC856FF37DF5799500DA1A70A95F8933741BA
 飞牛 fnOS 安装包：
 
 ```text
-314AAFA0372083CBBBC78B36F61D0FB952D54FAB4D42CFE913AB465B7482713B
+8B35FDEE34A7DCF27B327131759C055491C395EEA581411BB2D7F945613EC182
 ```
 
 macOS 客户端：
@@ -88,7 +88,7 @@ macOS 客户端：
 
 ### 飞牛 fnOS 服务端
 
-1. 在飞牛应用中心选择手动安装，上传 `cyberzero.litemind-0.1.27.fpk`。
+1. 在飞牛应用中心选择手动安装，上传 `cyberzero.litemind-0.1.28.fpk`。
 2. 安装完成后，从飞牛桌面打开「弱机智能 LiteMind」。
 3. 服务端默认端口为 `7801`；客户端（Windows / macOS）连接地址通常为 `http://飞牛IP:7801`。
 4. 在网页管理端创建、编辑并保存项目，再选择在线客户端下发执行。
@@ -102,7 +102,7 @@ macOS 客户端：
 
 ```dotenv
 LITEMIND_ADMIN_PASSWORD=你的强密码
-TAG=0.1.27
+TAG=0.1.28
 ```
 
 3. 启动：
@@ -193,6 +193,10 @@ docker-compose.yml      Docker 一键部署配置
 ```
 
 ## 更新记录
+
+### 2026-12-15 · 服务端 0.1.28
+
+- 项目卡片的终端名称合并到各终端对应的任务卡片内，头部只保留已连接终端数量、任务状态、剩余循环与总进度，信息更集中易读；桌面端与手机端一致。
 
 ### 2026-12-15 · 服务端 0.1.27
 

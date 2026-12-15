@@ -376,7 +376,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 /* === 项目卡片里的远程执行摘要 === */
 .project-card .active-assignments { flex: 1; min-width: 0; max-height: 34px; margin-top: 0; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
 .active-assignment { display: flex; flex: none; align-items: center; flex-wrap: nowrap; gap: 8px; padding: 4px 10px; background: color-mix(in srgb, var(--brand) 6%, transparent); border: 1px solid color-mix(in srgb, var(--brand) 15%, transparent); border-radius: 8px; font-size: 12px; }
-.active-assignment .aa-client { font-weight: 600; color: var(--text); }
+.active-assignment .aa-client { flex: none; max-width: 160px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .active-assignment .aa-status { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
 .active-assignment .aa-status.running { background: color-mix(in srgb, #22c55e 12%, transparent); color: #16a34a; }
 .active-assignment .aa-status.waiting_review { background: color-mix(in srgb, #f59e0b 14%, transparent); color: #b45309; }
@@ -424,8 +424,9 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   .project-actions { flex-wrap: wrap; }
   .pc-bottom { flex-direction: column; align-items: stretch; gap: 8px; }
   .project-card .active-assignments { width: 100%; max-height: none; overflow: visible; }
-  /* 每条终端任务两行：状态/确认方式/停止按钮一行，命令文本独占一行 */
+  /* 每条终端任务两行：终端名称/状态/确认方式/停止按钮一行，命令文本独占一行 */
   .active-assignment { flex-wrap: wrap; }
+  .active-assignment .aa-client { max-width: 100%; }
   .active-assignment .aa-stop { order: 2; margin-left: auto; }
   .active-assignment .aa-step { order: 3; flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; }
   /* 触屏没有 hover，停止按钮直接常显 */
@@ -960,7 +961,8 @@ function renderProjects(projects) {
       const totalLoops = assignments.reduce((sum, a) => sum + Math.max(0, a.loops || 0), 0);
       const doneLoops = assignments.reduce((sum, a) => sum + Math.min(Math.max(0, a.currentLoop || 0), Math.max(0, a.loops || 0)), 0);
       const progressPercent = totalLoops > 0 ? Math.min(100, Math.round(doneLoops * 100 / totalLoops)) : 0;
-      aaHeadHtml = `<div class="aa-head">已连接终端 <strong>${clients.length}</strong>：${esc(clients.join('、'))}
+      // 终端名称不再在头部罗列，改为合并到下方各终端对应的任务卡片中
+      aaHeadHtml = `<div class="aa-head">已连接终端 <strong>${clients.length}</strong>
         <span class="aa-overall ${overallCls}">${overall}</span>
         ${remainingTotal > 0 ? `<span class="aa-remaining">剩余 <strong>${remainingTotal}</strong></span>` : ''}
         ${totalLoops > 0 ? `<span class="aa-progress">总进度 <strong>${progressPercent}%</strong>（${doneLoops}/${totalLoops} 循环）</span>` : ''}
@@ -971,10 +973,12 @@ function renderProjects(projects) {
         const clsMap = { pending: 'pending', accepted: 'running', running: 'running', waiting_review: 'waiting_review', done: 'done', canceled: 'done', cancelled: 'done', failed: 'failed', declined: 'done', error: 'failed' };
         const finished = ['done', 'canceled', 'cancelled', 'failed', 'declined', 'error'].includes(a.status);
         const confirmText = a.confirmMode === 'manual' ? '手工确认' : (a.confirmMode === 'auto' ? '自动确认' : '');
-        // 框内只显示：当前状态 + 确认方式 + 正在执行的命令 + 停止按钮
+        // 框内显示：终端名称 + 当前状态 + 确认方式 + 正在执行的命令 + 停止按钮
         const stepText = a.currentStep || (finished ? '—' : '等待客户端上报');
+        const clientLabel = a.clientName || a.clientId || '未知终端';
         aaHtml += `
           <div class="active-assignment">
+            <span class="aa-client">${esc(clientLabel)}</span>
             <span class="aa-status ${clsMap[a.status] || ''}">${statusMap[a.status] || a.status}</span>
             ${confirmText ? `<span class="aa-confirm">${confirmText}</span>` : ''}
             <span class="aa-step">${esc(stepText)}</span>
