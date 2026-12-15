@@ -433,6 +433,25 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   .project-item .aa-stop { opacity: 1; pointer-events: auto; }
   /* 执行任务总进度：手机端才展示 */
   .aa-head .aa-progress { display: inline-flex; gap: 4px; }
+  /* 手机端执行记录：多列表格改为卡片式，每条记录一张卡，字段名在左、值在右 */
+  #tab-executions .table-wrap { overflow-x: visible; }
+  #tab-executions table, #tab-executions tbody, #tab-executions tr, #tab-executions td { display: block; width: auto; }
+  #tab-executions thead { display: none; }
+  #tab-executions tbody tr { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-muted); }
+  #tab-executions td {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr);
+    justify-items: start;
+    gap: 8px;
+    padding: 3px 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  #tab-executions td::before { content: attr(data-label); color: var(--muted); font-size: 12px; }
 }
 </style>
 </head>
@@ -1836,16 +1855,16 @@ async function loadExecutions() {
         ? `<button class="danger small" data-cancel="${esc(item.id)}">结束</button>`
         : '';
       tr.innerHTML = `
-        <td>${fmtTime(item.startedAt)}</td>
-        <td title="${esc(item.projectName || item.projectId || '')}">${esc(item.projectName || item.projectId || '-')}</td>
-        <td title="${esc(item.clientName || item.clientId || '')}">${esc(item.clientName || item.clientId || '-')}</td>
-          <td>${sourceLabel(item.source)}</td>
-        <td>${esc(item.loops || 1)}</td>
-        <td><span class="pill ${esc(item.status)}">${executionStatusText(item.status)}</span></td>
-        <td title="${esc(executionCardText(item))}">${esc(executionCardText(item))}</td>
-        <td>${executionDuration(item)}</td>
-        <td>${esc(item.logCount || 0)}</td>
-        <td><button class="ghost small" data-execution="${esc(item.id)}">详情</button> ${cancelBtn}</td>`;
+        <td data-label="开始时间">${fmtTime(item.startedAt)}</td>
+        <td data-label="项目" title="${esc(item.projectName || item.projectId || '')}">${esc(item.projectName || item.projectId || '-')}</td>
+        <td data-label="客户端" title="${esc(item.clientName || item.clientId || '')}">${esc(item.clientName || item.clientId || '-')}</td>
+          <td data-label="来源">${sourceLabel(item.source)}</td>
+        <td data-label="循环">${esc(item.loops || 1)}</td>
+        <td data-label="状态"><span class="pill ${esc(item.status)}">${executionStatusText(item.status)}</span></td>
+        <td data-label="当前执行卡片号" title="${esc(executionCardText(item))}">${esc(executionCardText(item))}</td>
+        <td data-label="耗时">${executionDuration(item)}</td>
+        <td data-label="日志">${esc(item.logCount || 0)}</td>
+        <td data-label="操作"><button class="ghost small" data-execution="${esc(item.id)}">详情</button> ${cancelBtn}</td>`;
       body.appendChild(tr);
     }
     body.querySelectorAll('[data-execution]').forEach(button => {
