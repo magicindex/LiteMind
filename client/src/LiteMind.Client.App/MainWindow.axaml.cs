@@ -154,6 +154,8 @@ public partial class MainWindow : Window
 
     private async void OnOpened(object? sender, EventArgs e)
     {
+        // 窗口从托盘恢复时会再次触发 Opened，初始化只做一次，避免重复创建托盘图标与重复连接
+        Opened -= OnOpened;
         try
         {
             VersionText.Text = $"{AppInfo.Product} · {AppInfo.VersionDisplay} · 开发者 {AppInfo.Author} · 分发协议 {AppInfo.License}";
@@ -185,6 +187,11 @@ public partial class MainWindow : Window
 
     private void SetupTray()
     {
+        // 托盘图标只创建一次：重复创建会在通知区域留下多个相同图标
+        if (_tray != null)
+        {
+            return;
+        }
         var menu = new NativeMenu();
 
         var showItem = new NativeMenuItem("显示主窗口");

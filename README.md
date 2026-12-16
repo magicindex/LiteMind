@@ -6,7 +6,7 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows / macOS 客�
 
 | 组件 | 当前版本 | 安装包 |
 | --- | --- | --- |
-| Windows 客户端（x64，自包含单文件） | 2026.12.14.84 | [LiteMind-2026.12.14.84-win-x64.exe](dist/LiteMind-2026.12.14.84-win-x64.exe) |
+| Windows 客户端（x64，自包含单文件） | 2026.12.16.85 | [LiteMind-2026.12.16.85-win-x64.exe](dist/LiteMind-2026.12.16.85-win-x64.exe) |
 | macOS 客户端（Intel x64，.app） | 2026.12.12.59 | [LiteMind-2026.12.12.59-osx-x64.zip](dist/LiteMind-2026.12.12.59-osx-x64.zip) |
 | 飞牛 fnOS 服务端（x86_64） | 0.1.30 | [cyberzero.litemind-0.1.30.fpk](dist/cyberzero.litemind-0.1.30.fpk) |
 | Docker 服务端镜像（x86_64） | 0.1.30 | `ghcr.io/magicindex/litemind:0.1.30`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
@@ -69,7 +69,7 @@ macOS 客户端：
 
 ### Windows 客户端
 
-1. 下载 `LiteMind-2026.12.14.84-win-x64.exe`（单文件自包含）。
+1. 下载 `LiteMind-2026.12.16.85-win-x64.exe`（单文件自包含）。
 2. 双击运行，无需单独安装 .NET 运行时。
 3. 仅在单机使用时可直接新建或选择本地项目；需要远程任务时，填写服务器地址并连接。
 
@@ -193,6 +193,10 @@ docker-compose.yml      Docker 一键部署配置
 ```
 
 ## 更新记录
+
+### 2026-12-16 · 客户端 2026.12.16.85
+
+- 修复关闭窗口到托盘后再次打开时，通知区域出现 2~3 个相同托盘图标的问题：主窗口初始化改为只执行一次，托盘图标创建增加重复保护。
 
 ### 2026-12-16 · 服务端 0.1.30
 
