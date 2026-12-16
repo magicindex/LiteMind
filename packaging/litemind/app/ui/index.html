@@ -433,12 +433,21 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   .project-item .aa-stop { opacity: 1; pointer-events: auto; }
   /* 执行任务总进度：手机端才展示 */
   .aa-head .aa-progress { display: inline-flex; gap: 4px; }
-  /* 手机端执行记录：多列表格改为卡片式，每条记录一张卡，字段名在左、值在右 */
-  #tab-executions .table-wrap { overflow-x: visible; }
+  /* 手机端终端 / 日志 / 高级 / 执行记录：多列表格统一改为卡片式，字段名在左、值在右 */
+  #tab-clients .table-wrap, #tab-logs .table-wrap, #tab-advanced .table-wrap, #tab-executions .table-wrap { overflow-x: visible; }
+  #tab-clients table, #tab-clients tbody, #tab-clients tr, #tab-clients td,
+  #tab-logs table, #tab-logs tbody, #tab-logs tr, #tab-logs td,
+  #tab-advanced table, #tab-advanced tbody, #tab-advanced tr, #tab-advanced td,
   #tab-executions table, #tab-executions tbody, #tab-executions tr, #tab-executions td { display: block; width: auto; }
-  #tab-executions thead { display: none; }
-  #tab-executions tbody tr { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-muted); }
-  #tab-executions td {
+  #tab-clients thead, #tab-logs thead, #tab-advanced thead, #tab-executions thead { display: none; }
+  #tab-clients tbody tr, #tab-logs tbody tr, #tab-advanced tbody tr, #tab-executions tbody tr {
+    margin: 0 0 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-muted);
+  }
+  #tab-clients td, #tab-logs td, #tab-advanced td, #tab-executions td {
     display: grid;
     grid-template-columns: 88px minmax(0, 1fr);
     justify-items: start;
@@ -451,7 +460,20 @@ button:disabled { opacity: .45; cursor: not-allowed; }
     text-overflow: clip;
     overflow-wrap: anywhere;
   }
-  #tab-executions td::before { content: attr(data-label); color: var(--muted); font-size: 12px; }
+  #tab-clients td::before, #tab-logs td::before, #tab-advanced td::before, #tab-executions td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 12px;
+  }
+  /* 日志消息通常很长：标签独占一行，内容整行展示 */
+  #tab-logs #logsBody td { white-space: normal; overflow: visible; text-overflow: clip; }
+  #tab-logs #logsBody td[data-label="消息"] { grid-template-columns: 1fr; }
+  /* 日志三列元信息在手机端并排显示，减少卡片高度 */
+  #tab-logs #logsBody td[data-label="时间"], #tab-logs #logsBody td[data-label="级别"], #tab-logs #logsBody td[data-label="来源"] { grid-template-columns: 60px minmax(0, 1fr); }
+  /* 顶栏在窄屏收紧，品牌名不换行 */
+  .brand strong { white-space: nowrap; }
+  .header-inner { gap: 8px; }
+  .actions { gap: 6px; }
 }
 </style>
 </head>
@@ -647,10 +669,10 @@ button:disabled { opacity: .45; cursor: not-allowed; }
       <table>
         <thead><tr><th>功能方向</th><th>预留能力</th><th>当前状态</th></tr></thead>
         <tbody>
-          <tr><td>服务器视觉识别</td><td>由服务器处理大尺寸截图、模板匹配与目标识别，降低客户端计算压力。</td><td><span class="pill warn">开发中</span></td></tr>
-          <tr><td>执行环境校验</td><td>执行前检查客户端分辨率、缩放比例、目标窗口与屏幕状态。</td><td><span class="pill">已预留</span></td></tr>
-          <tr><td>异常分析与恢复</td><td>汇总执行异常，提供人工复核、恢复建议与任务续执行能力。</td><td><span class="pill">已预留</span></td></tr>
-          <tr><td>多终端协同调度</td><td>统一控制任务队列、并发数量和客户端负载，避免终端资源争用。</td><td><span class="pill">已预留</span></td></tr>
+          <tr><td data-label="功能方向">服务器视觉识别</td><td data-label="预留能力">由服务器处理大尺寸截图、模板匹配与目标识别，降低客户端计算压力。</td><td data-label="当前状态"><span class="pill warn">开发中</span></td></tr>
+          <tr><td data-label="功能方向">执行环境校验</td><td data-label="预留能力">执行前检查客户端分辨率、缩放比例、目标窗口与屏幕状态。</td><td data-label="当前状态"><span class="pill">已预留</span></td></tr>
+          <tr><td data-label="功能方向">异常分析与恢复</td><td data-label="预留能力">汇总执行异常，提供人工复核、恢复建议与任务续执行能力。</td><td data-label="当前状态"><span class="pill">已预留</span></td></tr>
+          <tr><td data-label="功能方向">多终端协同调度</td><td data-label="预留能力">统一控制任务队列、并发数量和客户端负载，避免终端资源争用。</td><td data-label="当前状态"><span class="pill">已预留</span></td></tr>
         </tbody>
       </table>
     </div>
@@ -940,14 +962,14 @@ function renderClients(clients) {
   for (const c of clients) {
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td>${esc(c.name || c.hostname || c.id)}</td>
-      <td>${esc(c.hostname || '-')}</td>
-      <td>${esc(c.lastIp || '-')}</td>
-      <td>${c.screen && c.screen.width ? esc(c.screen.width + ' × ' + c.screen.height) : '-'}</td>
-      <td>${esc(c.version || '-')}${isClientOutdated(c.version) ? ' <span class="pill warn">有新版</span>' : ''}</td>
-      <td>${fmtTime(c.lastSeen)}</td>
-      <td><span class="pill ${c.online ? 'online' : 'offline'}">${c.online ? '在线' : '离线'}</span></td>
-      <td>${taskStatusHtml(c)}</td>`;
+      <td data-label="名称">${esc(c.name || c.hostname || c.id)}</td>
+      <td data-label="主机名">${esc(c.hostname || '-')}</td>
+      <td data-label="IP">${esc(c.lastIp || '-')}</td>
+      <td data-label="分辨率">${c.screen && c.screen.width ? esc(c.screen.width + ' × ' + c.screen.height) : '-'}</td>
+      <td data-label="客户端">${esc(c.version || '-')}${isClientOutdated(c.version) ? ' <span class="pill warn">有新版</span>' : ''}</td>
+      <td data-label="最后心跳">${fmtTime(c.lastSeen)}</td>
+      <td data-label="状态"><span class="pill ${c.online ? 'online' : 'offline'}">${c.online ? '在线' : '离线'}</span></td>
+      <td data-label="任务状态">${taskStatusHtml(c)}</td>`;
     body.appendChild(tr);
   }
 }
@@ -2082,10 +2104,10 @@ async function loadLogs() {
     body.innerHTML = items.map((e) => {
       const lvl = e.level || 'info';
       return '<tr>'
-        + '<td>' + fmtTime(e.time) + '</td>'
-        + '<td><span class="level-' + esc(lvl) + '">' + esc(logLevelText(lvl)) + '</span></td>'
-        + '<td>' + esc(e.clientName || e.source || '系统') + '</td>'
-        + '<td>' + esc(e.message) + '</td>'
+        + '<td data-label="时间">' + fmtTime(e.time) + '</td>'
+        + '<td data-label="级别"><span class="level-' + esc(lvl) + '">' + esc(logLevelText(lvl)) + '</span></td>'
+        + '<td data-label="来源">' + esc(e.clientName || e.source || '系统') + '</td>'
+        + '<td data-label="消息">' + esc(e.message) + '</td>'
         + '</tr>';
     }).join('');
     const empty = document.getElementById('logsEmpty');
