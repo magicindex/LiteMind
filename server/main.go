@@ -27,7 +27,7 @@ import (
 
 var (
 	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.15" 注入
-	appVersion   = "0.1.30"
+	appVersion   = "0.1.31"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"
@@ -770,6 +770,12 @@ type clientReleaseAsset struct {
 	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
+type clientRelease struct {
+	Draft      bool                 `json:"draft"`
+	Prerelease bool                 `json:"prerelease"`
+	Assets     []clientReleaseAsset `json:"assets"`
+}
+
 type clientPullStatus struct {
 	Status     string `json:"status"`
 	FileName   string `json:"fileName,omitempty"`
@@ -796,6 +802,8 @@ type App struct {
 
 	clientPullMu     sync.Mutex
 	clientPull       clientPullStatus
+	// pullNetwork 记录最近一次客户端拉取实际使用的网络：proxy（代理）/ direct（本地直连）。
+	pullNetwork      string
 	clientReleaseURL string
 
 	// 版本检测：缓存最近一次的检测结果，并记录已提示过的版本，避免重复刷日志。
@@ -1384,6 +1392,7 @@ func (a *App) handlePullClientPackage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.clientPull = clientPullStatus{Status: "running", Message: "正在查询 GitHub 最新客户端..."}
+	a.pullNetwork = ""
 	status := a.clientPull
 	a.clientPullMu.Unlock()
 	go a.runClientPackagePull(dirs[0])
@@ -1399,45 +1408,96 @@ func (a *App) runClientPackagePull(dir string) {
 	}
 }
 
+// githubChannel 表示访问 GitHub 的一条网络通道；配置代理时按「先代理、后本地直连」排列。
+type githubChannel struct {
+	proxy string
+	label string
+}
+
+// githubChannels 返回访问 GitHub 的顺序：配置了代理就先走代理，代理不可用时再回落本地网络直连。
+func (a *App) githubChannels() []githubChannel {
+	proxy := a.currentProxy()
+	if proxy == "" {
+		return []githubChannel{{proxy: "", label: "本地网络直连"}}
+	}
+	return []githubChannel{
+		{proxy: proxy, label: "代理 " + maskProxy(proxy)},
+		{proxy: "", label: "本地网络直连"},
+	}
+}
+
+// setClientPullMessage 更新拉取进度文案，供后台协程安全调用。
+func (a *App) setClientPullMessage(msg string) {
+	a.clientPullMu.Lock()
+	a.clientPull.Message = msg
+	a.clientPullMu.Unlock()
+}
+
+// fetchClientReleases 查询 GitHub 发布列表：代理优先，代理不通时自动改用本地网络直连并给出说明。
+func (a *App) fetchClientReleases(releaseURL string) ([]clientRelease, error) {
+	channels := a.githubChannels()
+	var failures []string
+	for _, ch := range channels {
+		switch {
+		case ch.proxy != "":
+			a.setClientPullMessage(fmt.Sprintf("正在经%s查询 GitHub 最新客户端...", ch.label))
+		case len(failures) > 0:
+			a.setClientPullMessage("代理不可用，已切换到本地网络直连查询 GitHub...")
+		}
+		client := newGitHubHTTPClient(ch.proxy, 30*time.Second)
+		var res *http.Response
+		var err error
+		// 每条通道最多重试 3 次，覆盖偶发的连接重置 / unexpected EOF。
+		for attempt := 1; attempt <= 3; attempt++ {
+			var req *http.Request
+			req, err = http.NewRequest(http.MethodGet, releaseURL, nil)
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set("Accept", "application/vnd.github+json")
+			req.Header.Set("User-Agent", "LiteMind-Server/"+appVersion)
+			res, err = client.Do(req)
+			if err == nil || attempt == 3 {
+				break
+			}
+			a.setClientPullMessage(fmt.Sprintf("连接 GitHub 失败（%s），正在重试（%d/3）...", ch.label, attempt+1))
+			time.Sleep(time.Duration(attempt) * time.Second)
+		}
+		if err != nil {
+			failures = append(failures, githubNetworkError("查询发布信息", err, ch.proxy).Error())
+			continue
+		}
+		var releases []clientRelease
+		decodeErr := json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&releases)
+		statusCode := res.StatusCode
+		res.Body.Close()
+		if statusCode != http.StatusOK {
+			failures = append(failures, fmt.Sprintf("查询发布信息失败（%s）：HTTP %d", ch.label, statusCode))
+			continue
+		}
+		if decodeErr != nil {
+			return nil, fmt.Errorf("解析 GitHub 发布信息失败：%w", decodeErr)
+		}
+		a.clientPullMu.Lock()
+		if ch.proxy != "" {
+			a.pullNetwork = "proxy"
+		} else {
+			a.pullNetwork = "direct"
+		}
+		a.clientPullMu.Unlock()
+		return releases, nil
+	}
+	return nil, errors.New(strings.Join(failures, "；"))
+}
+
 func (a *App) pullLatestClientPackage(dir string) error {
 	releaseURL := a.clientReleaseURL
 	if releaseURL == "" {
 		releaseURL = clientReleasesAPI
 	}
-	req, err := http.NewRequest(http.MethodGet, releaseURL, nil)
+	releases, err := a.fetchClientReleases(releaseURL)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "LiteMind-Server/"+appVersion)
-	proxy := a.currentProxy()
-	metadataClient := newGitHubHTTPClient(proxy, 30*time.Second)
-	var res *http.Response
-	// GitHub 直连时常被重置，重试 3 次能覆盖偶发的 unexpected EOF。
-	for attempt := 1; ; attempt++ {
-		res, err = metadataClient.Do(req)
-		if err == nil {
-			break
-		}
-		if attempt >= 3 {
-			return githubNetworkError("查询发布信息", err, proxy)
-		}
-		a.clientPullMu.Lock()
-		a.clientPull.Message = fmt.Sprintf("连接 GitHub 失败，正在重试（%d/3）...", attempt+1)
-		a.clientPullMu.Unlock()
-		time.Sleep(time.Duration(attempt) * time.Second)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("GitHub 查询返回 HTTP %d", res.StatusCode)
-	}
-	var releases []struct {
-		Draft      bool                 `json:"draft"`
-		Prerelease bool                 `json:"prerelease"`
-		Assets     []clientReleaseAsset `json:"assets"`
-	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&releases); err != nil {
-		return fmt.Errorf("解析 GitHub 发布信息失败：%w", err)
 	}
 	latest := make(map[string]clientReleaseAsset)
 	for _, release := range releases {
@@ -1492,49 +1552,96 @@ func (a *App) pullLatestClientPackage(dir string) error {
 		return fmt.Errorf("创建客户端目录失败：%w", err)
 	}
 	for i, asset := range pending {
-		if err := a.downloadClientPackage(dir, asset, i+1, len(pending)); err != nil {
+		if _, err := a.downloadClientPackage(dir, asset, i+1, len(pending)); err != nil {
 			return err
 		}
 	}
 	a.clientPullMu.Lock()
 	a.clientPull.Status = "done"
-	a.clientPull.Message = fmt.Sprintf("下载完成，共新增 %d 个客户端安装包", len(pending))
+	a.clientPull.Message = fmt.Sprintf("下载完成，共新增 %d 个客户端安装包%s", len(pending), a.pullChannelNote())
 	a.clientPullMu.Unlock()
 	return nil
 }
 
-func (a *App) downloadClientPackage(dir string, asset clientReleaseAsset, index, count int) error {
+// pullChannelNote 说明本次下载实际走的网络：代理优先，失败后回落本地直连。
+func (a *App) pullChannelNote() string {
+	proxy := a.currentProxy()
+	if proxy == "" {
+		return "（本地网络直连）"
+	}
+	used := a.pullNetwork
+	switch used {
+	case "direct":
+		return fmt.Sprintf("（代理 %s 不可用，已改用本地网络直连）", maskProxy(proxy))
+	case "proxy":
+		return "（经代理下载）"
+	default:
+		return ""
+	}
+}
+
+func (a *App) downloadClientPackage(dir string, asset clientReleaseAsset, index, count int) (string, error) {
 	a.clientPullMu.Lock()
 	a.clientPull.FileName = asset.Name
 	a.clientPull.Downloaded = 0
 	a.clientPull.Total = asset.Size
-	a.clientPull.Message = fmt.Sprintf("准备下载 %s（%d/%d）", asset.Name, index, count)
 	a.clientPullMu.Unlock()
-	downloadReq, err := http.NewRequest(http.MethodGet, asset.BrowserDownloadURL, nil)
-	if err != nil {
-		return err
-	}
-	downloadReq.Header.Set("User-Agent", "LiteMind-Server/"+appVersion)
-	proxy := a.currentProxy()
-	downloadClient := newGitHubHTTPClient(proxy, 20*time.Minute)
-	var downloadRes *http.Response
-	for attempt := 1; ; attempt++ {
-		downloadRes, err = downloadClient.Do(downloadReq)
-		if err == nil {
-			break
+	channels := a.githubChannels()
+	var failures []string
+	for _, ch := range channels {
+		switch {
+		case ch.proxy != "":
+			a.setClientPullMessage(fmt.Sprintf("准备下载 %s（%d/%d，经代理 %s）", asset.Name, index, count, ch.label))
+		case len(failures) > 0:
+			// 代理失败：明确提示已切换到本地网络直连，避免用户误以为一直卡在代理上
+			a.setClientPullMessage(fmt.Sprintf("代理下载失败，已切换到本地网络直连重试 %s", asset.Name))
+		default:
+			a.setClientPullMessage(fmt.Sprintf("准备下载 %s（%d/%d，本地网络直连）", asset.Name, index, count))
 		}
-		if attempt >= 2 {
-			return githubNetworkError("下载客户端安装包", err, proxy)
+		client := newGitHubHTTPClient(ch.proxy, 20*time.Minute)
+		var downloadRes *http.Response
+		var err error
+		for attempt := 1; attempt <= 2; attempt++ {
+			var downloadReq *http.Request
+			downloadReq, err = http.NewRequest(http.MethodGet, asset.BrowserDownloadURL, nil)
+			if err != nil {
+				return "", err
+			}
+			downloadReq.Header.Set("User-Agent", "LiteMind-Server/"+appVersion)
+			downloadRes, err = client.Do(downloadReq)
+			if err == nil || attempt == 2 {
+				break
+			}
+			a.setClientPullMessage(fmt.Sprintf("下载中断（%s），正在重试 %s（%d/%d）", ch.label, asset.Name, index, count))
+			time.Sleep(2 * time.Second)
+		}
+		if err != nil {
+			failures = append(failures, githubNetworkError("下载客户端安装包", err, ch.proxy).Error())
+			continue
+		}
+		if downloadRes.StatusCode != http.StatusOK {
+			failures = append(failures, fmt.Sprintf("下载客户端安装包失败（%s）：HTTP %d", ch.label, downloadRes.StatusCode))
+			downloadRes.Body.Close()
+			continue
+		}
+		if err := a.saveClientPackageBody(dir, asset, downloadRes, index, count); err != nil {
+			downloadRes.Body.Close()
+			return "", err
 		}
 		a.clientPullMu.Lock()
-		a.clientPull.Message = fmt.Sprintf("下载中断，正在重试 %s（%d/%d）", asset.Name, index, count)
+		if ch.proxy != "" {
+			a.pullNetwork = "proxy"
+		} else {
+			a.pullNetwork = "direct"
+		}
 		a.clientPullMu.Unlock()
-		time.Sleep(2 * time.Second)
+		return ch.label, nil
 	}
-	defer downloadRes.Body.Close()
-	if downloadRes.StatusCode != http.StatusOK {
-		return fmt.Errorf("客户端下载返回 HTTP %d", downloadRes.StatusCode)
-	}
+	return "", errors.New(strings.Join(failures, "；"))
+}
+
+// saveClientPackageBody 把 HTTP 响应流写入客户端目录，同时刷新下载进度。
+func (a *App) saveClientPackageBody(dir string, asset clientReleaseAsset, downloadRes *http.Response, index, count int) error {
 	total := downloadRes.ContentLength
 	if total <= 0 {
 		total = asset.Size

@@ -570,7 +570,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
         <button id="refreshClientPackages" class="ghost small" type="button">刷新</button>
       </div>
     </div>
-    <p class="hint package-source">发布来源：<a href="https://github.com/magicindex/LiteMind/releases" target="_blank" rel="noopener">github.com/magicindex/LiteMind/releases</a>；按平台和架构自动拉取最新资产，预留 Windows / macOS / Linux 与 x64 / ARM64。</p>
+    <p class="hint package-source">发布来源：<a href="https://github.com/magicindex/LiteMind/releases" target="_blank" rel="noopener">github.com/magicindex/LiteMind/releases</a>；按平台和架构自动拉取最新资产，预留 Windows / macOS / Linux 与 x64 / ARM64。已配置代理时优先走代理，代理不通会自动切换到本地网络直连，进度提示中会说明实际使用的网络。</p>
     <p id="clientUpdateHint" class="hint" hidden></p>
     <div id="clientPullProgress" class="package-progress" hidden>
       <div class="package-progress-head"><span id="clientPullMessage">等待拉取</span><strong id="clientPullPercent"></strong></div>
@@ -834,7 +834,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
         <input id="githubProxy" placeholder="http://用户名:密码@192.168.3.1:7890" style="flex:1" spellcheck="false" />
         <button id="saveProxy" class="small" type="button">保存</button>
       </div>
-      <p class="hint">仅用于服务端从 GitHub 拉取 Windows 客户端安装包，支持 http / https / socks5 代理。需要认证时把账号写进地址，如 http://user:pass@192.168.3.1:7890；密码含 @ : / # 需转义为 %40 %3A %2F %23。留空表示直连，保存后重新点「下载客户端」生效。</p>
+      <p class="hint">仅用于服务端从 GitHub 拉取 Windows 客户端安装包，支持 http / https / socks5 代理。需要认证时把账号写进地址，如 http://user:pass@192.168.3.1:7890；密码含 @ : / # 需转义为 %40 %3A %2F %23。配置代理后优先走代理，代理不通会自动切换到本地网络直连并在进度中提示；留空表示只走直连。保存后重新点「下载客户端」生效。</p>
       <div class="proxy-actions">
         <button id="testProxy" class="ghost small" type="button">测试连通性</button>
         <span id="proxyStatus" class="proxy-status" hidden></span>
