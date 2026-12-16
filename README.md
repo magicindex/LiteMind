@@ -11,7 +11,7 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows / macOS 客�
 | 飞牛 fnOS 服务端（x86_64） | 0.1.30 | [cyberzero.litemind-0.1.30.fpk](dist/cyberzero.litemind-0.1.30.fpk) |
 | Docker 服务端镜像（x86_64） | 0.1.30 | `ghcr.io/magicindex/litemind:0.1.30`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
 
-也可以访问仓库的 [Releases](https://github.com/magicindex/LiteMind/releases) 页面下载已发布版本。
+也可以访问发布页面下载已发布版本：[GitHub Releases](https://github.com/magicindex/LiteMind/releases) · [NAS Gitea Releases](http://192.168.3.200:3000/cyberzero/LiteMind/releases)（两处标签与资产保持同步）。
 
 ### SHA-256 校验
 
