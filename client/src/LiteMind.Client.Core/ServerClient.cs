@@ -112,8 +112,6 @@ public sealed class ServerClient : IDisposable
     /// <summary>心跳；返回管理端要求停止的 assignment ID 列表（用于停止远程当前流程）。</summary>
     public async Task<IReadOnlyList<string>> HeartbeatAsync(CancellationToken ct, string? assignmentId = null, int currentLoop = 0, string? currentStep = null)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/api/client/heartbeat");
-        req.Headers.TryAddWithoutValidation("X-Client-Token", Token);
         var activity = ClientActivity.State;
         var activityDetail = ClientActivity.Detail;
         // 每次心跳都带上终端活动状态（闲置 / 自动化任务中 / 人工任务中），终端页据此展示。
@@ -135,11 +133,33 @@ public sealed class ServerClient : IDisposable
                 activityDetail
             };
         }
-        req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-        using var res = await _http.SendAsync(req, ct);
-        await EnsureSuccessAsync(res, ct);
-        var body = await res.Content.ReadFromJsonAsync<HeartbeatResponse>(JsonOptions, ct);
-        return body?.Cancel ?? (IReadOnlyList<string>)Array.Empty<string>();
+        var json = JsonSerializer.Serialize(payload);
+
+        // 心跳是唯一的高频 POST：长时间运行后偶发连接被重置/复用失败时，
+        // HttpClient 不会自动重试 POST，这里补一次重试，避免日志里持续刷「心跳失败」。
+        for (var attempt = 0; ; attempt++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/api/client/heartbeat");
+            req.Headers.TryAddWithoutValidation("X-Client-Token", Token);
+            if (attempt > 0)
+            {
+                // 重试时强制新建连接，绕开连接池里可能已经半开的旧连接。
+                req.Headers.ConnectionClose = true;
+            }
+            req.Content = new StringContent(json, Encoding.UTF8, "application/json");
+            try
+            {
+                using var res = await _http.SendAsync(req, ct);
+                await EnsureSuccessAsync(res, ct);
+                var body = await res.Content.ReadFromJsonAsync<HeartbeatResponse>(JsonOptions, ct);
+                return body?.Cancel ?? (IReadOnlyList<string>)Array.Empty<string>();
+            }
+            catch (HttpRequestException) when (attempt == 0)
+            {
+                // 连接层异常（连接被重置/半开）重试一次；HTTP 状态码异常仍按原样抛出。
+                await Task.Delay(500, ct);
+            }
+        }
     }
 
     private sealed class HeartbeatResponse

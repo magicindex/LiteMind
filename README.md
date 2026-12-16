@@ -6,7 +6,7 @@ LiteMind 是一套键鼠录制与自动回放工具，由 **Windows / macOS 客�
 
 | 组件 | 当前版本 | 安装包 |
 | --- | --- | --- |
-| Windows 客户端（x64，自包含单文件） | 2026.12.16.85 | [LiteMind-2026.12.16.85-win-x64.exe](dist/LiteMind-2026.12.16.85-win-x64.exe) |
+| Windows 客户端（x64，自包含单文件） | 2026.12.16.86 | [LiteMind-2026.12.16.86-win-x64.exe](dist/LiteMind-2026.12.16.86-win-x64.exe) |
 | macOS 客户端（Intel x64，.app） | 2026.12.12.59 | [LiteMind-2026.12.12.59-osx-x64.zip](dist/LiteMind-2026.12.12.59-osx-x64.zip) |
 | 飞牛 fnOS 服务端（x86_64） | 0.1.30 | [cyberzero.litemind-0.1.30.fpk](dist/cyberzero.litemind-0.1.30.fpk) |
 | Docker 服务端镜像（x86_64） | 0.1.30 | `ghcr.io/magicindex/litemind:0.1.30`，见 [Docker Compose 一键部署](#docker-compose-一键部署) |
@@ -69,7 +69,7 @@ macOS 客户端：
 
 ### Windows 客户端
 
-1. 下载 `LiteMind-2026.12.16.85-win-x64.exe`（单文件自包含）。
+1. 下载 `LiteMind-2026.12.16.86-win-x64.exe`（单文件自包含）。
 2. 双击运行，无需单独安装 .NET 运行时。
 3. 仅在单机使用时可直接新建或选择本地项目；需要远程任务时，填写服务器地址并连接。
 
@@ -193,6 +193,11 @@ docker-compose.yml      Docker 一键部署配置
 ```
 
 ## 更新记录
+
+### 2026-12-16 · 客户端 2026.12.16.86
+
+- 心跳请求增加连接层重试：偶发「发送请求时出错」（连接被重置/连接池旧连接半开）时自动换新连接重试一次，不再直接判定失败。
+- 心跳失败日志改为节流：相同错误 60 秒内只记录一条，心跳恢复正常后下次失败会重新记录，避免日志被刷屏。
 
 ### 2026-12-16 · 客户端 2026.12.16.85
 

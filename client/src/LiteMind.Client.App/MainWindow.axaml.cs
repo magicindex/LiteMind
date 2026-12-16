@@ -42,6 +42,9 @@ public partial class MainWindow : Window
     private System.Threading.Timer? _heartbeatTimer;
     private int _heartbeatBusy;
     private long _heartbeatDueTicks;
+    /// <summary>最近一次心跳错误文本与时间：相同错误 60 秒内只记一次日志，避免刷屏。</summary>
+    private string? _lastHeartbeatError;
+    private DateTime _lastHeartbeatErrorAt;
     private System.Threading.Timer? _assignmentTimer;
     private int _promptOpen;
     /// <summary>远程任务轮询是否正在进行：请求超时（15s）比轮询周期（5s）长，忙时直接跳过避免叠加。</summary>
@@ -698,6 +701,8 @@ public partial class MainWindow : Window
                     }
                 }
                 var cancelIds = await server.HeartbeatAsync(CancellationToken.None, aid, _runCurrentLoop, stepLabel);
+                // 心跳恢复正常：清空上次错误，之后再失败会重新记录一条日志。
+                _lastHeartbeatError = null;
                 // 管理端点击「停止」：取消当前远程流程，效果等同按 Esc。
                 if (aid != null && cancelIds.Contains(aid))
                 {
@@ -723,9 +728,22 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
+                // 心跳每 2~10 秒一次，同样的失败若逐条写日志会把界面刷满：
+                // 相同错误 60 秒内只记一次，恢复后再失败会重新记录。
+                var msg = ex.Message;
+                var now = DateTime.UtcNow;
+                var firstOrChanged = msg != _lastHeartbeatError || (now - _lastHeartbeatErrorAt).TotalSeconds >= 60;
+                _lastHeartbeatError = msg;
+                if (firstOrChanged)
+                {
+                    _lastHeartbeatErrorAt = now;
+                }
                 Dispatcher.UIThread.Post(() =>
                 {
-                    AppendLog("心跳失败：" + ex.Message);
+                    if (firstOrChanged)
+                    {
+                        AppendLog("心跳失败：" + msg);
+                    }
                     // 网络不通：执行中保留“执行中”，其余情况置红。
                     if (_runCts == null)
                     {

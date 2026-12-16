@@ -3,7 +3,7 @@
 **/obj/
 **/publish/
 dist/*
-!dist/LiteMind-2026.12.16.85-win-x64.exe
+!dist/LiteMind-2026.12.16.86-win-x64.exe
 !dist/cyberzero.litemind-0.1.15.fpk
 !dist/LiteMind-2026.12.12.59-osx-x64.zip
 !dist/cyberzero.litemind-0.1.30.fpk
