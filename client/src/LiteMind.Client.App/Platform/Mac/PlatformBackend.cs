@@ -27,6 +27,10 @@ internal static class PlatformBackend
 
     public static IScreenMatcher CreateScreenMatcher() => new ScreenMatcher(MacScreenCapture.CaptureGray);
 
+    /// <summary>抓搜索区灰度图：供服务端兜底识别复用同一抓屏来源。</summary>
+    public static bool CaptureRegionGray(int x, int y, int w, int h, byte[] buffer)
+        => MacScreenCapture.CaptureGray(x, y, w, h, buffer);
+
     public static IOverlay CreateOverlay() => new AvaloniaCountdownOverlay();
 
     public static (int X, int Y) GetCursorPosition() => Input.GetCursorPosition();

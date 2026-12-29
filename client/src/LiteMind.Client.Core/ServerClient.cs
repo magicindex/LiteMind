@@ -305,6 +305,115 @@ public sealed class ServerClient : IDisposable
 
     public void Dispose() => _http.Dispose();
 
+    /// <summary>
+    /// 服务端兜底识别：把客户端搜索区灰度图与参考图发给服务端重算 ZNCC 匹配。
+    /// 仅在服务端开启 serverVision 时生效；服务端返回 found=false 或网络异常时返回 null，由调用方回退本地坐标。
+    /// areaLeft/areaTop 是搜索区在屏幕上的全局左上角；centerX/centerY 是搜索中心（录制坐标/锚点）。
+    /// </summary>
+    public async Task<MatchResult?> VisionMatchAsync(
+        byte[] area, int areaW, int areaH,
+        byte[] template, int templateW, int templateH,
+        int areaLeft, int areaTop, int centerX, int centerY, int radius,
+        CancellationToken ct)
+    {
+        var payload = new
+        {
+            areaBase64 = Convert.ToBase64String(area),
+            templateBase64 = Convert.ToBase64String(template),
+            areaW,
+            areaH,
+            templateW,
+            templateH,
+            areaLeft,
+            areaTop,
+            centerX,
+            centerY,
+            radius
+        };
+        using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/api/client/vision-match")
+        {
+            Content = JsonBody(payload)
+        };
+        req.Headers.TryAddWithoutValidation("X-Client-Token", Token);
+        // 兜底调用允许稍长超时：服务端重算大搜索区可能数百毫秒到数秒。
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(20));
+        using var res = await _http.SendAsync(req, cts.Token);
+        await EnsureSuccessAsync(res, cts.Token);
+        var body = await res.Content.ReadFromJsonAsync<VisionMatchResponse>(JsonOptions, cts.Token);
+        if (body == null || !body.Found)
+        {
+            return null;
+        }
+        return new MatchResult(
+            body.X, body.Y, body.Score, body.Scale,
+            body.Ambiguous, body.SecondX, body.SecondY, body.SecondScore);
+    }
+
+    private sealed class VisionMatchResponse
+    {
+        [JsonPropertyName("found")] public bool Found { get; set; }
+        [JsonPropertyName("x")] public int X { get; set; }
+        [JsonPropertyName("y")] public int Y { get; set; }
+        [JsonPropertyName("score")] public double Score { get; set; }
+        [JsonPropertyName("scale")] public double Scale { get; set; }
+        [JsonPropertyName("ambiguous")] public bool Ambiguous { get; set; }
+        [JsonPropertyName("secondX")] public int SecondX { get; set; }
+        [JsonPropertyName("secondY")] public int SecondY { get; set; }
+        [JsonPropertyName("secondScore")] public double SecondScore { get; set; }
+    }
+
+    /// <summary>文字定位结果（来自服务端 OCR）。</summary>
+    public sealed record OcrHit(int X, int Y, int W, int H, double Conf, string Text);
+
+    /// <summary>
+    /// 服务端文字识别：mode=locate 返回目标文字框中心坐标；mode=exists 返回目标词是否存在。
+    /// 服务端返回 found=false（未开启/未安装引擎/未命中）时返回 null，由调用方跳过。
+    /// </summary>
+    public async Task<OcrHit?> OcrLocateAsync(
+        byte[] area, int areaW, int areaH,
+        string target, string mode,
+        int areaLeft, int areaTop,
+        CancellationToken ct)
+    {
+        var payload = new
+        {
+            areaBase64 = Convert.ToBase64String(area),
+            target,
+            mode,
+            areaW,
+            areaH,
+            areaLeft,
+            areaTop
+        };
+        using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/api/client/ocr-locate")
+        {
+            Content = JsonBody(payload)
+        };
+        req.Headers.TryAddWithoutValidation("X-Client-Token", Token);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(20));
+        using var res = await _http.SendAsync(req, cts.Token);
+        await EnsureSuccessAsync(res, cts.Token);
+        var body = await res.Content.ReadFromJsonAsync<OcrResponse>(JsonOptions, cts.Token);
+        if (body == null || !body.Found)
+        {
+            return null;
+        }
+        return new OcrHit(body.X, body.Y, body.W, body.H, body.Conf, body.Text ?? "");
+    }
+
+    private sealed class OcrResponse
+    {
+        [JsonPropertyName("found")] public bool Found { get; set; }
+        [JsonPropertyName("x")] public int X { get; set; }
+        [JsonPropertyName("y")] public int Y { get; set; }
+        [JsonPropertyName("w")] public int W { get; set; }
+        [JsonPropertyName("h")] public int H { get; set; }
+        [JsonPropertyName("conf")] public double Conf { get; set; }
+        [JsonPropertyName("text")] public string? Text { get; set; }
+    }
+
     private sealed class ProjectsResponse
     {
         public List<ProjectDoc> Projects { get; set; } = new();

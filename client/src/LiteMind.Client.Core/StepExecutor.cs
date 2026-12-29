@@ -26,8 +26,18 @@ public sealed class StepExecutor
     private readonly bool _findImagePositioning;
     private readonly StepExceptionHandler? _onException;
     private readonly HumanStepHandler? _onHuman;
+    /// <summary>抓搜索区灰度图回调（OCR 定位用）：抓 (x,y,w,h) 写入 buffer，返回是否成功。</summary>
+    private readonly Func<int, int, int, int, byte[], bool>? _captureGray;
+    /// <summary>服务端 OCR 客户端（定位文字 / 判断文字存在）。</summary>
+    private readonly ServerClient? _server;
+    /// <summary>服务端是否开启了 OCR（由调用方传入；未开则 OCR 步骤直接跳过）。</summary>
+    private readonly bool _ocrEnabled;
     private int _currentStepIndex;
     private int _stepTotal;
+    /// <summary>条件跳过计数：if_text 判断不满足时设为后续要跳过的步数，主循环逐次递减。</summary>
+    private int _skipRemaining;
+    /// <summary>上一次 locate_text 命中的文字框中心（供后续 click 的 textTarget 复用，避免重复 OCR）。</summary>
+    private int _lastOcrX, _lastOcrY, _lastOcrW, _lastOcrH;
     /// <summary>参考图解码缓存：循环执行时同一步骤的 base64 只解码一次。
     /// 以步骤对象本身为键（引用相等），避免步骤 Id 为空时不同步骤互相串用参考图；
     /// 同时记录 base64 长度，参数被替换时自动重新解码。</summary>
@@ -49,7 +59,10 @@ public sealed class StepExecutor
         IScreenMatcher? matcher = null,
         bool findImagePositioning = false,
         StepExceptionHandler? onException = null,
-        HumanStepHandler? onHuman = null)
+        HumanStepHandler? onHuman = null,
+        Func<int, int, int, int, byte[], bool>? captureGray = null,
+        ServerClient? server = null,
+        bool ocrEnabled = false)
     {
         _input = input;
         _windows = windows;
@@ -61,6 +74,9 @@ public sealed class StepExecutor
         _findImagePositioning = findImagePositioning;
         _onException = onException;
         _onHuman = onHuman;
+        _captureGray = captureGray;
+        _server = server;
+        _ocrEnabled = ocrEnabled;
     }
 
     public async Task RunAsync(ProjectDoc project, CancellationToken ct)
@@ -70,6 +86,7 @@ public sealed class StepExecutor
         // 循环任务由同一个执行器重复调用 RunAsync，锚点（上一行命中位置）正是下一轮最有用的先验；
         // 每次全新执行都会新建执行器，实例销毁时状态自然重置。
         _stepTotal = project.Steps.Count;
+        _skipRemaining = 0;
         for (var index = 0; index < project.Steps.Count; index++)
         {
             var step = project.Steps[index];
@@ -78,6 +95,13 @@ public sealed class StepExecutor
             if (!step.Enabled)
             {
                 LogStep(step, $"[跳过] {step.Name}（已禁用）");
+                continue;
+            }
+            // if_text 判断不满足时：跳过后续 N 步（_skipRemaining 由 if_text 节点设置）。
+            if (_skipRemaining > 0)
+            {
+                _skipRemaining--;
+                LogStep(step, $"[跳过] {step.Name}（条件不满足）");
                 continue;
             }
             _onStep?.Invoke(step);
@@ -170,6 +194,24 @@ public sealed class StepExecutor
             case "click":
             {
                 var (x, y) = ResolvePoint(step);
+                // 文字附近选项：配置了 textTarget 时，先 OCR 定位目标文字中心，再加 dx/dy 偏移落点。
+                var textTarget = GetString(step.Params, "textTarget", "");
+                if (!string.IsNullOrWhiteSpace(textTarget) && await EnsureOcrReadyAsync(step, ct))
+                {
+                    var hit = await OcrLocateForStepAsync(step, textTarget, "locate", ct);
+                    if (hit != null)
+                    {
+                        var dx = GetInt(step.Params, "dx", 0);
+                        var dy = GetInt(step.Params, "dy", 0);
+                        x = hit.X + dx;
+                        y = hit.Y + dy;
+                        LogStep(step, $"[文字点击] {step.Name}「{textTarget}」中心 ({hit.X},{hit.Y}) +偏移 ({dx},{dy}) → ({x},{y})");
+                    }
+                    else
+                    {
+                        LogStep(step, $"[文字点击] {step.Name}：未定位到「{textTarget}」，回退录制坐标 ({x},{y})");
+                    }
+                }
                 var (corrected, cx, cy) = await CorrectByTemplateAsync(step, x, y, ct);
                 if (corrected)
                 {
@@ -375,6 +417,48 @@ public sealed class StepExecutor
                     LogStep(step, $"[{label}] 已粘贴录入内容到 ({x}, {y})");
                 }
                 LogStep(step, $"[{label}] 人工操作完成，继续执行下一张卡片");
+                break;
+            }
+            case "locate_text":
+            {
+                var target = GetString(step.Params, "target", "");
+                if (!await EnsureOcrReadyAsync(step, ct))
+                {
+                    break;
+                }
+                var hit = await OcrLocateForStepAsync(step, target, "locate", ct);
+                if (hit == null)
+                {
+                    LogStep(step, $"[跳过] {step.Name}：未定位到文字「{target}」");
+                    break;
+                }
+                // 缓存命中框中心，供后续 click 的 textTarget 复用。
+                _lastOcrX = hit.X;
+                _lastOcrY = hit.Y;
+                _lastOcrW = hit.W;
+                _lastOcrH = hit.H;
+                LogStep(step, $"[定位文字] {step.Name}「{target}」中心 ({hit.X},{hit.Y})，框 {hit.W}×{hit.H}，置信度 {hit.Conf:0}");
+                break;
+            }
+            case "if_text":
+            {
+                var target = GetString(step.Params, "target", "");
+                var skip = Math.Max(0, GetInt(step.Params, "skip", 0));
+                if (!await EnsureOcrReadyAsync(step, ct))
+                {
+                    break;
+                }
+                var hit = await OcrLocateForStepAsync(step, target, "exists", ct);
+                if (hit == null)
+                {
+                    // 目标词不存在：设置跳过计数，主循环随后逐次跳过后续 N 步。
+                    _skipRemaining = skip;
+                    LogStep(step, $"[文字判断] {step.Name}：未发现「{target}」，跳过后续 {skip} 步");
+                }
+                else
+                {
+                    LogStep(step, $"[文字判断] {step.Name}：发现「{target}」，继续执行");
+                }
                 break;
             }
             default:
@@ -632,6 +716,53 @@ public sealed class StepExecutor
             }
         }
         return (x, y);
+    }
+
+    /// <summary>OCR 步骤前置检查：开关、抓屏回调、服务端都就绪；任一缺失则记日志并返回 false（调用方直接跳过）。</summary>
+    private Task<bool> EnsureOcrReadyAsync(StepDoc step, CancellationToken ct)
+    {
+        if (!_ocrEnabled || _server == null || _captureGray == null)
+        {
+            LogStep(step, $"[跳过] {step.Name}：服务端文字识别未启用或不可用");
+            return Task.FromResult(false);
+        }
+        return Task.FromResult(true);
+    }
+
+    /// <summary>
+    /// 为某一步骤抓搜索区图并发服务端 OCR：搜索区以该步骤录制坐标为中心、radius 为半径。
+    /// radius 默认 80（与找图一致）；mode=locate 返回命中框中心，mode=exists 判断目标词是否存在。
+    /// 网络异常/未命中时返回 null，由调用方按「跳过/不满足」处理。
+    /// </summary>
+    private async Task<ServerClient.OcrHit?> OcrLocateForStepAsync(StepDoc step, string target, string mode, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            LogStep(step, $"[跳过] {step.Name}：未配置目标文字");
+            return null;
+        }
+        var (centerX, centerY) = ResolvePoint(step);
+        var radius = Math.Max(40, GetInt(step.Params, "radius", 80));
+        // 搜索区大小比找图稍大，保证文字框完整落入（文字行高通常 > 模板）。
+        var areaW = radius * 2 + 40;
+        var areaH = radius * 2 + 40;
+        var areaLeft = centerX - areaW / 2;
+        var areaTop = centerY - areaH / 2;
+        var area = new byte[areaW * areaH];
+        if (!_captureGray!(areaLeft, areaTop, areaW, areaH, area))
+        {
+            LogStep(step, $"[跳过] {step.Name}：抓取搜索区失败");
+            return null;
+        }
+        try
+        {
+            return await _server!.OcrLocateAsync(area, areaW, areaH, target, mode, areaLeft, areaTop, ct);
+        }
+        catch (Exception ex)
+        {
+            LogStep(step, $"[跳过] {step.Name}：服务端文字识别请求失败（{ex.Message}）");
+            return null;
+        }
     }
 
     private static string HumanLabel(string type) => type switch

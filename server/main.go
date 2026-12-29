@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -27,7 +28,7 @@ import (
 
 var (
 	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.15" 注入
-	appVersion   = "0.1.31"
+	appVersion   = "0.1.35"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"
@@ -1934,10 +1935,17 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.onClientOnline(&c)
+	// 把服务端「视觉识别」「文字识别」开关随注册响应带给客户端，客户端据此决定是否启用兜底。
+	a.settingsMu.Lock()
+	vision := a.settings.ServerVision
+	ocr := a.settings.ServerOcr
+	a.settingsMu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"clientId": c.ID,
-		"token":    c.Token,
-		"name":     c.Name,
+		"clientId":     c.ID,
+		"token":        c.Token,
+		"name":         c.Name,
+		"serverVision": vision,
+		"serverOcr":    ocr,
 	})
 }
 
@@ -2607,9 +2615,12 @@ func loadUsers(dataDir, adminPassword, adminUsername string) (map[string]*User, 
 }
 
 // serverSettings 是保存在数据目录 settings.json 的服务端配置。
-// 目前只有 GitHub 代理：仅用于服务端从 GitHub 拉取客户端安装包，不影响其他网络请求。
+// GitHubProxy 仅用于服务端从 GitHub 拉取客户端安装包；
+// ServerVision 为 true 时，客户端本地找图失败会把搜索区图与参考图发到本接口重算兜底。
 type serverSettings struct {
-	GitHubProxy string `json:"githubProxy"`
+	GitHubProxy  string `json:"githubProxy"`
+	ServerVision bool   `json:"serverVision"`
+	ServerOcr    bool   `json:"serverOcr"`
 }
 
 func loadServerSettings(dataDir string) (serverSettings, string) {
@@ -2725,11 +2736,143 @@ func (a *App) handleTestGitHubProxy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// handleVisionMatch 客户端本地找图失败时的兜底识别接口：
+// 客户端把「搜索区灰度图（base64）+ 参考图（base64）+ 坐标信息」发来，服务端重算 ZNCC 匹配。
+// 仅在设置开启 serverVision 时生效；返回命中坐标（全局）或 found=false。
+func (a *App) handleVisionMatch(w http.ResponseWriter, r *http.Request) {
+	a.settingsMu.Lock()
+	enabled := a.settings.ServerVision
+	a.settingsMu.Unlock()
+	if !enabled {
+		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "服务端识别未开启"})
+		return
+	}
+	var req struct {
+		AreaBase64   string `json:"areaBase64"`
+		TemplateBase64 string `json:"templateBase64"`
+		AreaW        int    `json:"areaW"`
+		AreaH        int    `json:"areaH"`
+		TemplateW    int    `json:"templateW"`
+		TemplateH    int    `json:"templateH"`
+		AreaLeft     int    `json:"areaLeft"`
+		AreaTop      int    `json:"areaTop"`
+		CenterX      int    `json:"centerX"`
+		CenterY      int    `json:"centerY"`
+		Radius       int    `json:"radius"`
+	}
+	// body 限制 4MB：搜索区灰度图 base64 最坏约 1.1MB，留余量；超限直接回退本地。
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"found": false, "error": "请求格式不正确"})
+		return
+	}
+	area, err := base64.StdEncoding.DecodeString(req.AreaBase64)
+	if err != nil || req.AreaW <= 0 || req.AreaH <= 0 || len(area) < req.AreaW*req.AreaH {
+		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "搜索区图无效"})
+		return
+	}
+	template, err := base64.StdEncoding.DecodeString(req.TemplateBase64)
+	if err != nil || req.TemplateW <= 0 || req.TemplateH <= 0 || len(template) < req.TemplateW*req.TemplateH {
+		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "参考图无效"})
+		return
+	}
+	hit := matchRegion(template, req.TemplateW, req.TemplateH, area, req.AreaW, req.AreaH,
+		req.AreaLeft, req.AreaTop, req.CenterX, req.CenterY, req.Radius)
+	if hit == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "服务端未找到可靠候选"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"found":       true,
+		"x":           hit.X,
+		"y":           hit.Y,
+		"score":       hit.Score,
+		"scale":       hit.Scale,
+		"ambiguous":   hit.Ambiguous,
+		"secondX":     hit.SecondX,
+		"secondY":     hit.SecondY,
+		"secondScore": hit.SecondScore,
+	})
+}
+
 // currentProxy 返回当前生效的 GitHub 代理地址（可能为空）。
 func (a *App) currentProxy() string {
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
 	return strings.TrimSpace(a.settings.GitHubProxy)
+}
+
+// handleOcrLocate 客户端文字识别接口：
+// mode=locate：返回目标文字框中心坐标（供 locate_text / click textTarget 用）；
+// mode=exists：判断目标词是否存在于搜索区（供 if_text 用）。
+// 仅在设置开启 serverOcr 时生效；引擎缺失或未命中时返回明确 found=false/坐标为空。
+func (a *App) handleOcrLocate(w http.ResponseWriter, r *http.Request) {
+	a.settingsMu.Lock()
+	enabled := a.settings.ServerOcr
+	a.settingsMu.Unlock()
+	if !enabled {
+		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "服务端文字识别未开启"})
+		return
+	}
+	if !ocrAvailable() {
+		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "tesseract 引擎未安装", "engine": false})
+		return
+	}
+	var req struct {
+		AreaBase64 string `json:"areaBase64"`
+		Target     string `json:"target"`
+		Mode       string `json:"mode"` // locate | exists
+		AreaW      int    `json:"areaW"`
+		AreaH      int    `json:"areaH"`
+		AreaLeft   int    `json:"areaLeft"`
+		AreaTop    int    `json:"areaTop"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"found": false, "error": "请求格式不正确"})
+		return
+	}
+	if strings.TrimSpace(req.Target) == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "未提供目标文字"})
+		return
+	}
+	area, err := base64.StdEncoding.DecodeString(req.AreaBase64)
+	if err != nil || req.AreaW <= 0 || req.AreaH <= 0 || len(area) < req.AreaW*req.AreaH {
+		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "搜索区图无效"})
+		return
+	}
+	mode := req.Mode
+	if mode == "" {
+		mode = "locate"
+	}
+	hit, err := recognizeText(area, req.AreaW, req.AreaH, req.Target, req.AreaLeft, req.AreaTop, mode)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "OCR 调用失败：" + err.Error()})
+		return
+	}
+	if hit == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "未识别到文字"})
+		return
+	}
+	// exists 模式：判断是否命中（Conf>0 即目标词存在）。
+	if mode == "exists" {
+		found := hit.Conf > 0
+		writeJSON(w, http.StatusOK, map[string]any{"found": found, "allText": hit.AllText})
+		return
+	}
+	// locate 模式：Conf==0 表示未匹配到目标词。
+	if hit.Conf <= 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "未匹配到目标文字", "allText": hit.AllText})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"found":   true,
+		"x":       hit.X,
+		"y":       hit.Y,
+		"w":       hit.W,
+		"h":       hit.H,
+		"conf":    hit.Conf,
+		"text":    hit.Text,
+		"allText": hit.AllText,
+	})
 }
 
 // maskProxy 隐藏代理地址里的账号密码，用于展示在错误提示中。
@@ -2771,13 +2914,17 @@ func describeGitHubError(err error, viaProxy bool) string {
 func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	a.settingsMu.Lock()
 	proxy := a.settings.GitHubProxy
+	vision := a.settings.ServerVision
+	ocr := a.settings.ServerOcr
 	a.settingsMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"githubProxy": proxy})
+	writeJSON(w, http.StatusOK, map[string]any{"githubProxy": proxy, "serverVision": vision, "serverOcr": ocr, "ocrAvailable": ocrAvailable()})
 }
 
 func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		GitHubProxy string `json:"githubProxy"`
+		GitHubProxy  string `json:"githubProxy"`
+		ServerVision *bool  `json:"serverVision"`
+		ServerOcr    *bool  `json:"serverOcr"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式不正确"})
@@ -2790,6 +2937,14 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	a.settingsMu.Lock()
 	a.settings.GitHubProxy = proxy
+	if req.ServerVision != nil {
+		a.settings.ServerVision = *req.ServerVision
+	}
+	if req.ServerOcr != nil {
+		a.settings.ServerOcr = *req.ServerOcr
+	}
+	vision := a.settings.ServerVision
+	ocr := a.settings.ServerOcr
 	a.settingsMu.Unlock()
 	if err := a.saveServerSettings(); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "保存设置失败：" + err.Error()})
@@ -2797,7 +2952,7 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	// 代理可能刚被修改：立即用新配置重新检测一次版本。
 	go a.checkUpdates()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "githubProxy": proxy})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "githubProxy": proxy, "serverVision": vision, "serverOcr": ocr})
 }
 
 func (a *App) logSystem(level, message string) {
@@ -3035,6 +3190,8 @@ func main() {
 	mux.HandleFunc("POST /api/client/executions/{id}/logs", app.authClient(app.handleClientExecutionLogs))
 	mux.HandleFunc("POST /api/client/executions/{id}/status", app.authClient(app.handleClientUpdateExecutionStatus))
 	mux.HandleFunc("POST /api/client/executions/{id}/finish", app.authClient(app.handleClientFinishExecution))
+	mux.HandleFunc("POST /api/client/vision-match", app.authClient(app.handleVisionMatch))
+	mux.HandleFunc("POST /api/client/ocr-locate", app.authClient(app.handleOcrLocate))
 	mux.HandleFunc("GET /api/clients", app.authAPI(app.handleClients))
 	mux.HandleFunc("GET /api/stats", app.authAPI(app.handleStats))
 	mux.HandleFunc("GET /api/projects", app.authAPI(app.handleListProjects))
@@ -3104,8 +3261,16 @@ func main() {
 		}
 	}
 
+	// 监听地址：默认只绑定 IPv4 所有网卡（0.0.0.0），不监听 IPv6，
+	// 避免服务直接暴露到公网 IPv6。局域网 IPv4 客户端仍可正常连接。
+	// 如需收紧到本机回环，用户可设置 LITEMIND_BIND=127.0.0.1；
+	// 如需绑定指定网卡，设为具体 IPv4 地址（如 192.168.3.201）。
+	bindAddr := strings.TrimSpace(os.Getenv("LITEMIND_BIND"))
+	if bindAddr == "" {
+		bindAddr = "0.0.0.0"
+	}
 	srv := &http.Server{
-		Addr:              ":" + port,
+		Addr:              net.JoinHostPort(bindAddr, port),
 		Handler:           withLogging(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		// 写超时兜底：个别接口（用户管理）在持锁期间写响应，慢客户端/半开连接
@@ -3113,5 +3278,6 @@ func main() {
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
+	log.Printf("HTTP 监听 %s（由 LITEMIND_BIND 控制，默认仅本机回环）", srv.Addr)
 	log.Fatal(srv.ListenAndServe())
 }

@@ -102,4 +102,8 @@ public sealed class RegisterResult
     public string ClientId { get; set; } = "";
     public string Token { get; set; } = "";
     public string Name { get; set; } = "";
+    /// <summary>服务端是否开启了视觉识别兜底（来自 /api/settings serverVision）。</summary>
+    public bool ServerVision { get; set; }
+    /// <summary>服务端是否开启了文字识别 OCR（来自 /api/settings serverOcr）。</summary>
+    public bool ServerOcr { get; set; }
 }

@@ -130,6 +130,8 @@ public sealed class FlowWindow : Window
             ["human_assist"] = ("M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7z M5 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1", "#b45309"),
             ["human_input"] = ("M4 20h4L18 10a2.5 2.5 0 0 0-3.5-3.5L4 16.5V20z M14 8l2 2", "#4338ca"),
             ["human_choice"] = ("M4 6h10 M4 12h10 M4 18h6 M16 16l2 2 4-4", "#be185d"),
+            ["locate_text"] = ("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M8 9h8 M8 13h5", "#0369a1"),
+            ["if_text"] = ("M4 4h16v12H4z M8 20h8 M9 8l2 2 4-4", "#15803d"),
         };
         foreach (var (type, label) in new[]
         {
@@ -141,7 +143,9 @@ public sealed class FlowWindow : Window
             ("mouse_home", "归零"),
             ("human_assist", "人工辅助"),
             ("human_input", "人工输入"),
-            ("human_choice", "人工选择")
+            ("human_choice", "人工选择"),
+            ("locate_text", "定位文字"),
+            ("if_text", "文字判断")
         })
         {
             var (data, stroke) = icons[type];
@@ -1700,6 +1704,8 @@ public sealed class FlowWindow : Window
         "human_assist" => "#B45309",
         "human_input" => "#4338CA",
         "human_choice" => "#BE185D",
+        "locate_text" => "#0369A1",
+        "if_text" => "#15803D",
         _ => "#64748B"
     };
 
@@ -2265,6 +2271,19 @@ public sealed class FlowWindow : Window
                 step.Params["prompt"] = JsonSerializer.SerializeToElement("请选择内容，点击「继续」后自动输入到目标窗口。");
                 step.Params["options"] = JsonSerializer.SerializeToElement("选项一|选项二");
                 break;
+            case "locate_text":
+                step.Name = "定位文字";
+                step.Locator = new LocatorDoc { Mode = "absolute", Absolute = new AbsoluteDoc { X = cx, Y = cy } };
+                step.Params["target"] = JsonSerializer.SerializeToElement("确定");
+                step.Params["radius"] = JsonSerializer.SerializeToElement(80);
+                break;
+            case "if_text":
+                step.Name = "文字判断";
+                step.Locator = new LocatorDoc { Mode = "absolute", Absolute = new AbsoluteDoc { X = cx, Y = cy } };
+                step.Params["target"] = JsonSerializer.SerializeToElement("确定");
+                step.Params["radius"] = JsonSerializer.SerializeToElement(80);
+                step.Params["skip"] = JsonSerializer.SerializeToElement(1);
+                break;
         }
         return step;
     }
@@ -2532,6 +2551,8 @@ public sealed class FlowWindow : Window
         "human_assist" => "人工辅助",
         "human_input" => "人工输入",
         "human_choice" => "人工选择",
+        "locate_text" => "定位文字",
+        "if_text" => "文字判断",
         _ => type
     };
 
@@ -2581,6 +2602,10 @@ public sealed class FlowWindow : Window
             }
             case "human_choice":
                 return "人工选择：" + Truncate(ChoiceOptionsText(p), 24) + HumanPointText(step);
+            case "locate_text":
+                return "定位文字「" + Truncate(GetString(p, "target", ""), 20) + $"」 · 半径 {GetInt(p, "radius", 80)}px";
+            case "if_text":
+                return "判断「" + Truncate(GetString(p, "target", ""), 20) + $"」是否存在 · 不存在跳过 {GetInt(p, "skip", 0)} 步";
             default:
                 return step.Type;
         }

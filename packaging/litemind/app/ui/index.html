@@ -662,21 +662,33 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   <div id="tab-advanced" class="tab-panel" role="tabpanel">
   <section class="panel">
     <div class="panel-head">
-      <h2>高级 · 服务器辅助客户端 <span class="pill warn">正在开发中</span></h2>
+      <h2>高级 · 服务器辅助客户端 <span class="pill">部分已实现</span></h2>
     </div>
-    <p class="hint">这里用于承载服务器参与客户端自动化的高级能力。当前仅提供功能方向与入口预留，暂不可配置，不影响现有客户端和任务执行。</p>
     <div class="table-wrap">
       <table>
         <thead><tr><th>功能方向</th><th>预留能力</th><th>当前状态</th></tr></thead>
         <tbody>
-          <tr><td data-label="功能方向">服务器视觉识别</td><td data-label="预留能力">由服务器处理大尺寸截图、模板匹配与目标识别，降低客户端计算压力。</td><td data-label="当前状态"><span class="pill warn">开发中</span></td></tr>
+          <tr><td data-label="功能方向">服务器视觉识别</td><td data-label="预留能力">由服务端重算 ZNCC 匹配：客户端本地找图失败/置信度不足时，把搜索区截图与参考图发到服务端兜底，降低误配率。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
+          <tr><td data-label="功能方向">服务器文字识别</td><td data-label="预留能力">由服务端 Tesseract OCR 识别搜索区文字，支持「定位文字 / 文字附近偏移点击 / 文字存在判断」。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
           <tr><td data-label="功能方向">执行环境校验</td><td data-label="预留能力">执行前检查客户端分辨率、缩放比例、目标窗口与屏幕状态。</td><td data-label="当前状态"><span class="pill">已预留</span></td></tr>
           <tr><td data-label="功能方向">异常分析与恢复</td><td data-label="预留能力">汇总执行异常，提供人工复核、恢复建议与任务续执行能力。</td><td data-label="当前状态"><span class="pill">已预留</span></td></tr>
           <tr><td data-label="功能方向">多终端协同调度</td><td data-label="预留能力">统一控制任务队列、并发数量和客户端负载，避免终端资源争用。</td><td data-label="当前状态"><span class="pill">已预留</span></td></tr>
         </tbody>
       </table>
     </div>
-    <p class="empty">当前功能正在开发中，后续版本会在此逐步开放配置入口。</p>
+
+    <h4>服务器识别开关</h4>
+    <div class="settings-add">
+      <label class="settings-check"><input id="advServerVision" type="checkbox" /> 启用服务端视觉识别（客户端本地找图失败时，由服务端重算兜底）</label>
+      <button id="advSaveVision" class="small" type="button">保存视觉识别</button>
+    </div>
+    <p class="hint">开启后，客户端执行到找图节点若本地置信度不足或无候选，会把搜索区截图与参考图发到本服务端重算 ZNCC 匹配；服务端不可达时自动回退本地坐标，不影响现有执行。默认关闭。</p>
+
+    <div class="settings-add">
+      <label class="settings-check"><input id="advServerOcr" type="checkbox" /> 启用服务端文字识别（Tesseract OCR）</label>
+      <button id="advSaveOcr" class="small" type="button">保存文字识别</button>
+    </div>
+    <p class="hint" id="advOcrHint">用于「定位文字 / 文字附近偏移点击 / 文字存在判断」。依赖系统安装 tesseract-ocr 与 chi_sim 中文包。</p>
   </section>
   </div>
 
@@ -1260,6 +1272,7 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     if (tab === 'packages') loadClientPackages();
     if (tab === 'executions' && typeof loadExecutions === 'function') loadExecutions();
     if (tab === 'logs' && typeof loadLogs === 'function') loadLogs();
+    if (tab === 'advanced') loadAdvancedSwitches();
   });
 });
 
@@ -1619,6 +1632,25 @@ async function loadSettings() {
   }
 }
 
+// 加载高级页的「服务器识别开关」状态（视觉识别 / 文字识别）。
+async function loadAdvancedSwitches() {
+  try {
+    const settings = await api('/api/settings');
+    document.getElementById('advServerVision').checked = !!settings.serverVision;
+    document.getElementById('advServerOcr').checked = !!settings.serverOcr;
+    const ocrHint = document.getElementById('advOcrHint');
+    if (settings.ocrAvailable === false) {
+      ocrHint.textContent = '系统未安装 tesseract-ocr 或 chi_sim 中文包，开启后也无法识别。请先在服务器执行 apt-get install tesseract-ocr tesseract-ocr-chi-sim。';
+      ocrHint.style.color = '#c0392b';
+    } else {
+      ocrHint.textContent = '用于「定位文字 / 文字附近偏移点击 / 文字存在判断」。依赖系统安装 tesseract-ocr 与 chi_sim 中文包。';
+      ocrHint.style.color = '';
+    }
+  } catch (err) {
+    await showAlert('加载高级开关失败：' + err.message);
+  }
+}
+
 function renderUsers(users) {
   const body = document.getElementById('usersBody');
   body.innerHTML = '';
@@ -1697,6 +1729,40 @@ document.getElementById('saveProxy').addEventListener('click', async () => {
     });
     document.getElementById('githubProxy').value = res.githubProxy || '';
     await showAlert(proxy ? '代理已保存，重新「下载客户端」时将走该代理。' : '已清空代理，客户端下载将直连 GitHub。');
+  } catch (err) {
+    await showAlert('保存失败：' + err.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+document.getElementById('advSaveVision').addEventListener('click', async () => {
+  const button = document.getElementById('advSaveVision');
+  button.disabled = true;
+  try {
+    const vision = document.getElementById('advServerVision').checked;
+    const res = await api('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({ serverVision: vision })
+    });
+    document.getElementById('advServerVision').checked = !!res.serverVision;
+    await showAlert(vision ? '已启用服务端视觉识别，客户端本地找图失败时将由服务端重算兜底。' : '已关闭服务端视觉识别，客户端完全本地找图。');
+  } catch (err) {
+    await showAlert('保存失败：' + err.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+document.getElementById('advSaveOcr').addEventListener('click', async () => {
+  const button = document.getElementById('advSaveOcr');
+  button.disabled = true;
+  try {
+    const ocr = document.getElementById('advServerOcr').checked;
+    const res = await api('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({ serverOcr: ocr })
+    });
+    document.getElementById('advServerOcr').checked = !!res.serverOcr;
+    await showAlert(ocr ? '已启用服务端文字识别（Tesseract OCR），可用于定位文字、文字附近偏移点击与文字存在判断。' : '已关闭服务端文字识别。');
   } catch (err) {
     await showAlert('保存失败：' + err.message);
   } finally {

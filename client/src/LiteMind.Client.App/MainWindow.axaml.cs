@@ -26,6 +26,12 @@ public partial class MainWindow : Window
     private readonly IWindowProbe _windows = PlatformFactory.WindowLocator;
     private readonly IOverlay _overlay;
     private readonly IScreenMatcher _matcher = PlatformFactory.CreateScreenMatcher();
+    /// <summary>实际注入执行器的找图器：登录后若服务端开启 serverVision，会把 _matcher 包成服务端兜底装饰器。</summary>
+    private IScreenMatcher _effectiveMatcher;
+    /// <summary>服务端是否开启了 serverVision 兜底（登录时从 /api/settings 拉取并缓存）。</summary>
+    private bool _serverVisionEnabled;
+    /// <summary>服务端是否开启了 serverOcr 文字识别（定位文字/文字附近点击/文字判断）。</summary>
+    private bool _ocrEnabled;
     private readonly ClientSettings _settings;
 
     private ServerClient? _server;
@@ -91,6 +97,8 @@ public partial class MainWindow : Window
         ProjectsList.AddHandler(PointerPressedEvent, OnProjectsPointerPressed, RoutingStrategies.Tunnel);
 
         _overlay = PlatformFactory.CreateOverlay();
+        // 默认直接用本地找图器；登录后若服务端开启 serverVision，会包装成服务端兜底装饰器。
+        _effectiveMatcher = _matcher;
         // 覆盖层的倒计时事件本来就在 UI 线程触发，直接更新，避免每帧再向 Dispatcher 投递一次。
         _overlay.CountdownStarted += () =>
         {
@@ -434,6 +442,10 @@ public partial class MainWindow : Window
             StartAssignmentPolling();
             // 联网后先同步服务器项目到本地库，再询问是否有本地项目需要上传。
             await SyncProjectsAsync();
+            // 根据注册响应里的 serverVision 开关，决定是否把本地找图器包装成服务端兜底装饰器。
+            ApplyServerVision(result.ServerVision);
+            // 记录服务端 OCR 开关：定位文字 / 文字附近点击 / 文字判断步骤依赖它。
+            _ocrEnabled = result.ServerOcr;
         }
         catch (Exception ex)
         {
@@ -450,6 +462,10 @@ public partial class MainWindow : Window
     {
         _server?.Dispose();
         _server = null;
+        // 单机/连接失败时回退纯本地找图器（服务端不可达，兜底无意义）。
+        _effectiveMatcher = _matcher;
+        _serverVisionEnabled = false;
+        _ocrEnabled = false;
         _heartbeatTimer?.Dispose();
         _heartbeatTimer = null;
         _assignmentTimer?.Dispose();
@@ -465,6 +481,27 @@ public partial class MainWindow : Window
             ? "已进入单机模式：不连接服务器，项目保存在本地，可手工执行选中项目。"
             : "服务器不可用，已切换到本地项目库（仍可录制、保存、执行选中项目）。");
         _ = RefreshProjectsAsync();
+    }
+
+    /// <summary>
+    /// 根据服务端 serverVision 开关切换找图器：开启则把本地 _matcher 包成服务端兜底装饰器；
+    /// 关闭则回退纯本地。需要 _server 已连接（非 null）。
+    /// </summary>
+    private void ApplyServerVision(bool enabled)
+    {
+        _serverVisionEnabled = enabled;
+        if (enabled && _server != null)
+        {
+            _effectiveMatcher = new ServerVisionMatcher(
+                _matcher, _server,
+                PlatformFactory.CaptureRegionGray,
+                AppendLog);
+            AppendLog("服务端视觉识别已启用：本地找图失败时将由服务端重算兜底。");
+        }
+        else
+        {
+            _effectiveMatcher = _matcher;
+        }
     }
 
     /// <summary>从本地项目库加载项目到列表（单机模式专用）。</summary>
@@ -1779,12 +1816,15 @@ public partial class MainWindow : Window
                         UpdateExecutionMiniText();
                     });
                 },
-                matcher: _matcher,
+                matcher: _effectiveMatcher,
                 findImagePositioning: _settings.FindImagePositioning,
                 onException: _settings.HighPrecisionTask
                     ? (step, error, ct) => ConfirmHighPrecisionExceptionAsync(project, step, error, ct)
                     : null,
-                onHuman: (step, index, total, ct) => PromptHumanStepAsync(project, step, index, total, ct));
+                onHuman: (step, index, total, ct) => PromptHumanStepAsync(project, step, index, total, ct),
+                captureGray: PlatformFactory.CaptureRegionGray,
+                server: _server,
+                ocrEnabled: _ocrEnabled);
             for (var i = 0; i < loops; i++)
             {
                 _runCurrentLoop = i + 1;
