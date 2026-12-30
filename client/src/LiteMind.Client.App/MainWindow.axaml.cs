@@ -1314,13 +1314,9 @@ public partial class MainWindow : Window
         {
             return;
         }
-        // 改用系统级拖动（WM_NCLBUTTONDOWN）：由 Win32 直接处理窗口移动，
-        // 避免手动改 Position 在透明无边框窗口上每帧重绘合成导致的频闪。
-        // 仅当点击在胶囊本体上（非展开按钮）时才触发拖动，展开按钮已单独处理。
-        if (e.Source is not Border border || border.Name != nameof(MiniPill))
-        {
-            return;
-        }
+        // 整个胶囊都可拖动：包括点在文字上。
+        // 展开按钮有自己的 PointerPressed（OnMiniExpandPointerPressed），
+        // 它会把 e.Handled 设为 true 阻止冒泡到这里，所以点展开按钮不会误触发拖动。
         try
         {
             BeginMoveDrag(e);
