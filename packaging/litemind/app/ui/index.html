@@ -683,7 +683,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
           <tr><td data-label="功能方向">服务器文字识别</td><td data-label="预留能力">由服务端 Tesseract OCR 识别搜索区文字，支持「定位文字 / 文字附近偏移点击 / 文字存在判断」。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
           <tr><td data-label="功能方向">执行环境校验</td><td data-label="预留能力">执行前检查客户端分辨率、缩放比例、目标窗口与屏幕状态。执行开始时自动对比当前屏幕与项目录制基线，不一致时在执行日志输出警告。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
           <tr><td data-label="功能方向">异常分析与恢复</td><td data-label="预留能力">汇总执行异常，提供人工复核、恢复建议与任务续执行能力。自动分类失败原因（找图/文字/环境/网络）并给出对应恢复建议。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
-          <tr><td data-label="功能方向">多终端协同调度</td><td data-label="预留能力">统一控制任务队列、并发数量和客户端负载，避免终端资源争用。</td><td data-label="当前状态"><span class="pill">已预留</span></td></tr>
+          <tr><td data-label="功能方向">多终端协同调度</td><td data-label="预留能力">统一控制任务队列、并发数量和客户端负载，避免终端资源争用。可配置每台客户端同时执行上限，满载终端自动跳过由空闲终端执行。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
         </tbody>
       </table>
     </div>
@@ -700,6 +700,22 @@ button:disabled { opacity: .45; cursor: not-allowed; }
       <button id="advSaveOcr" class="small" type="button">保存文字识别</button>
     </div>
     <p class="hint" id="advOcrHint">用于「定位文字 / 文字附近偏移点击 / 文字存在判断」。依赖系统安装 tesseract-ocr 与 chi_sim 中文包。</p>
+
+    <h4>多终端协同调度</h4>
+    <div class="settings-add">
+      <label class="settings-check">每台客户端同时执行上限
+        <input id="advMaxConcurrent" type="number" min="1" max="4" value="1" style="width:60px;" />
+      </label>
+      <button id="advSaveConcurrent" class="small" type="button">保存并发上限</button>
+    </div>
+    <p class="hint">默认 1：同一终端同一时刻只跑一个远程任务，新任务自动排队等待，避免键鼠资源争用。调大可并行但可能争抢键鼠资源（范围 1-4）。</p>
+    <div class="table-wrap">
+      <table class="telemetry-table">
+        <thead><tr><th>终端</th><th>在线</th><th>运行中</th><th>上限</th><th>状态</th></tr></thead>
+        <tbody id="schedClients"><tr><td colspan="5" class="telemetry-empty">暂无终端</td></tr></tbody>
+      </table>
+    </div>
+    <p class="hint">实时显示每台终端的负载：闲置 / 运行中 / 满载。满载的终端下发任务时会自动跳过，由空闲终端执行。</p>
 
     <h4>服务器识别实时统计</h4>
     <div class="telemetry-grid">
@@ -1706,9 +1722,35 @@ async function loadAdvancedSwitches() {
       ocrHint.textContent = '用于「定位文字 / 文字附近偏移点击 / 文字存在判断」。依赖系统安装 tesseract-ocr 与 chi_sim 中文包。';
       ocrHint.style.color = '';
     }
+    // 多终端协同调度：回填并发上限
+    document.getElementById('advMaxConcurrent').value = settings.maxConcurrentPerClient || 1;
   } catch (err) {
     await showAlert('加载高级开关失败：' + err.message);
   }
+  refreshSchedulingLoad();
+}
+
+// -------- 多终端协同调度面板：实时显示每台终端负载 --------
+async function refreshSchedulingLoad() {
+  try {
+    const data = await api('/api/scheduling/load');
+    const body = document.getElementById('schedClients');
+    const clients = data.clients || [];
+    if (clients.length === 0) {
+      body.innerHTML = '<tr><td colspan="5" class="telemetry-empty">暂无终端</td></tr>';
+      return;
+    }
+    document.getElementById('advMaxConcurrent').value = data.maxConcurrentPerClient || 1;
+    body.innerHTML = clients.map(c => {
+      const online = c.online ? '<span class="telemetry-hit">在线</span>' : '<span class="telemetry-miss">离线</span>';
+      const cap = c.capacity === '满载'
+        ? '<span class="telemetry-miss">满载</span>'
+        : c.capacity === '运行中'
+          ? '<span class="telemetry-hit">运行中</span>'
+          : '<span class="telemetry-sub">闲置</span>';
+      return '<tr><td>' + esc(c.clientName||'') + '</td><td>' + online + '</td><td>' + c.busyTasks + '</td><td>' + c.maxConcurrent + '</td><td>' + cap + '</td></tr>';
+    }).join('');
+  } catch (err) { /* 静默 */ }
 }
 
 // -------- 服务器识别实时统计：3 秒轮询，渲染调用次数、耗时、命中率与最近记录 --------
@@ -1890,6 +1932,25 @@ document.getElementById('advSaveOcr').addEventListener('click', async () => {
     });
     document.getElementById('advServerOcr').checked = !!res.serverOcr;
     await showAlert(ocr ? '已启用服务端文字识别（Tesseract OCR），可用于定位文字、文字附近偏移点击与文字存在判断。' : '已关闭服务端文字识别。');
+  } catch (err) {
+    await showAlert('保存失败：' + err.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+document.getElementById('advSaveConcurrent').addEventListener('click', async () => {
+  const button = document.getElementById('advSaveConcurrent');
+  button.disabled = true;
+  try {
+    const v = parseInt(document.getElementById('advMaxConcurrent').value, 10);
+    const mc = Math.max(1, Math.min(4, isNaN(v) ? 1 : v));
+    const res = await api('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({ maxConcurrentPerClient: mc })
+    });
+    document.getElementById('advMaxConcurrent').value = res.maxConcurrentPerClient || mc;
+    await showAlert('已保存每台客户端并发上限为 ' + (res.maxConcurrentPerClient || mc) + '。满载终端下发任务时会自动跳过。');
+    refreshSchedulingLoad();
   } catch (err) {
     await showAlert('保存失败：' + err.message);
   } finally {

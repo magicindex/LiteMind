@@ -28,7 +28,7 @@ import (
 
 var (
 	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.15" 注入
-	appVersion   = "0.1.39"
+	appVersion   = "0.1.40"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"
@@ -456,9 +456,14 @@ func (s *Store) statsFor(owner string, admin bool) map[string]any {
 }
 
 // sendProject 把项目下发给选中的在线客户端，返回实际发送数量。
-func (s *Store) sendProject(projectID string, clientIDs []string, loops int) (int, error) {
+// maxConcurrent 为每客户端并发上限：busy 任务数已达上限的客户端跳过（任务排队等待，不抢占键鼠资源）。
+func (s *Store) sendProject(projectID string, clientIDs []string, loops int, maxConcurrent int) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if maxConcurrent <= 0 {
+		maxConcurrent = 1
+	}
 
 	var project *Project
 	for _, p := range s.state.Projects {
@@ -472,6 +477,21 @@ func (s *Store) sendProject(projectID string, clientIDs []string, loops int) (in
 	}
 
 	now := time.Now()
+	// 统计每台客户端当前 busy（accepted/running/waiting_review）的任务数，45 秒无心跳的僵尸不计。
+	busyCutoff := now.Add(-45 * time.Second)
+	busyCount := make(map[string]int)
+	for _, a := range s.state.Assignments {
+		switch a.Status {
+		case "accepted", "running", "waiting_review":
+		default:
+			continue
+		}
+		if a.UpdatedAt.Before(busyCutoff) {
+			continue
+		}
+		busyCount[a.ClientID]++
+	}
+
 	seen := make(map[string]bool, len(clientIDs))
 	sent := 0
 	for _, id := range clientIDs {
@@ -488,6 +508,10 @@ func (s *Store) sendProject(projectID string, clientIDs []string, loops int) (in
 			}
 		}
 		if client == nil || now.Sub(client.LastSeen) >= 90*time.Second {
+			continue
+		}
+		// 多终端协同调度：该客户端 busy 任务数已达并发上限，跳过下发，避免资源争用。
+		if busyCount[id] >= maxConcurrent {
 			continue
 		}
 
@@ -2115,12 +2139,12 @@ func (a *App) handleSendProject(w http.ResponseWriter, r *http.Request) {
 	if loops > 999 {
 		loops = 999
 	}
-	sent, err := a.store.sendProject(r.PathValue("id"), req.ClientIDs, loops)
+	sent, err := a.store.sendProject(r.PathValue("id"), req.ClientIDs, loops, a.settings.MaxConcurrentPerClient)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	a.logSystem("info", fmt.Sprintf("向 %d 个客户端派发任务：%s（循环 %d 次）", sent, p.Name, loops))
+	a.logSystem("info", fmt.Sprintf("向 %d 个客户端派发任务：%s（循环 %d 次，每端并发上限 %d）", sent, p.Name, loops, a.settings.MaxConcurrentPerClient))
 	writeJSON(w, http.StatusOK, map[string]any{"sent": sent})
 }
 
@@ -2624,6 +2648,9 @@ type serverSettings struct {
 	GitHubProxy  string `json:"githubProxy"`
 	ServerVision bool   `json:"serverVision"`
 	ServerOcr    bool   `json:"serverOcr"`
+	// MaxConcurrentPerClient 每台客户端同时执行的远程任务上限，避免同一终端资源争用。
+	// 默认 1：同一时刻只跑一个任务，新任务排队等待；调大可并行但可能争抢键鼠资源。
+	MaxConcurrentPerClient int `json:"maxConcurrentPerClient"`
 }
 
 func loadServerSettings(dataDir string) (serverSettings, string) {
@@ -2631,6 +2658,10 @@ func loadServerSettings(dataDir string) (serverSettings, string) {
 	var s serverSettings
 	if b, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(b, &s)
+	}
+	// 每客户端并发上限未配置时默认 1：同一终端同一时刻只跑一个远程任务，避免键鼠资源争用。
+	if s.MaxConcurrentPerClient <= 0 {
+		s.MaxConcurrentPerClient = 1
 	}
 	return s, path
 }
@@ -2933,6 +2964,69 @@ func (a *App) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleSchedulingLoad 多终端协同调度面板：返回每台客户端的负载（busy 任务数 / 并发上限 / 在线状态）。
+func (a *App) handleSchedulingLoad(w http.ResponseWriter, r *http.Request) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+
+	now := time.Now()
+	busyCutoff := now.Add(-45 * time.Second)
+	busyCount := make(map[string]int)
+	for _, as := range a.store.state.Assignments {
+		switch as.Status {
+		case "accepted", "running", "waiting_review":
+		default:
+			continue
+		}
+		if as.UpdatedAt.Before(busyCutoff) {
+			continue
+		}
+		busyCount[as.ClientID]++
+	}
+
+	maxConcurrent := a.settings.MaxConcurrentPerClient
+	if maxConcurrent <= 0 {
+		maxConcurrent = 1
+	}
+
+	type clientLoad struct {
+		ClientID      string `json:"clientId"`
+		ClientName    string `json:"clientName"`
+		Online        bool   `json:"online"`
+		BusyTasks     int    `json:"busyTasks"`
+		MaxConcurrent int    `json:"maxConcurrent"`
+		Capacity      string `json:"capacity"` // 闲置 / 运行中 / 满载
+	}
+	var loads []clientLoad
+	for _, c := range a.store.state.Clients {
+		online := now.Sub(c.LastSeen) < 90*time.Second
+		busy := busyCount[c.ID]
+		capacity := "闲置"
+		if busy >= maxConcurrent {
+			capacity = "满载"
+		} else if busy > 0 {
+			capacity = "运行中"
+		}
+		name := c.Name
+		if name == "" {
+			name = c.Hostname
+		}
+		loads = append(loads, clientLoad{
+			ClientID:      c.ID,
+			ClientName:    name,
+			Online:        online,
+			BusyTasks:     busy,
+			MaxConcurrent: maxConcurrent,
+			Capacity:      capacity,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"maxConcurrentPerClient": maxConcurrent,
+		"clients":               loads,
+	})
+}
+
 // maskProxy 隐藏代理地址里的账号密码，用于展示在错误提示中。
 func maskProxy(proxy string) string {
 	if proxy == "" {
@@ -2974,15 +3068,17 @@ func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	proxy := a.settings.GitHubProxy
 	vision := a.settings.ServerVision
 	ocr := a.settings.ServerOcr
+	maxConcurrent := a.settings.MaxConcurrentPerClient
 	a.settingsMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"githubProxy": proxy, "serverVision": vision, "serverOcr": ocr, "ocrAvailable": ocrAvailable()})
+	writeJSON(w, http.StatusOK, map[string]any{"githubProxy": proxy, "serverVision": vision, "serverOcr": ocr, "ocrAvailable": ocrAvailable(), "maxConcurrentPerClient": maxConcurrent})
 }
 
 func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		GitHubProxy  string `json:"githubProxy"`
-		ServerVision *bool  `json:"serverVision"`
-		ServerOcr    *bool  `json:"serverOcr"`
+		GitHubProxy            string `json:"githubProxy"`
+		ServerVision           *bool  `json:"serverVision"`
+		ServerOcr              *bool  `json:"serverOcr"`
+		MaxConcurrentPerClient *int   `json:"maxConcurrentPerClient"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式不正确"})
@@ -3001,8 +3097,19 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if req.ServerOcr != nil {
 		a.settings.ServerOcr = *req.ServerOcr
 	}
+	if req.MaxConcurrentPerClient != nil {
+		mc := *req.MaxConcurrentPerClient
+		if mc < 1 {
+			mc = 1
+		}
+		if mc > 4 {
+			mc = 4
+		}
+		a.settings.MaxConcurrentPerClient = mc
+	}
 	vision := a.settings.ServerVision
 	ocr := a.settings.ServerOcr
+	maxConcurrent := a.settings.MaxConcurrentPerClient
 	a.settingsMu.Unlock()
 	if err := a.saveServerSettings(); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "保存设置失败：" + err.Error()})
@@ -3010,7 +3117,7 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	// 代理可能刚被修改：立即用新配置重新检测一次版本。
 	go a.checkUpdates()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "githubProxy": proxy, "serverVision": vision, "serverOcr": ocr})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "githubProxy": proxy, "serverVision": vision, "serverOcr": ocr, "maxConcurrentPerClient": maxConcurrent})
 }
 
 func (a *App) logSystem(level, message string) {
@@ -3253,6 +3360,7 @@ func main() {
 	mux.HandleFunc("POST /api/client/ocr-locate", app.authClient(app.handleOcrLocate))
 	mux.HandleFunc("GET /api/telemetry", app.authAPI(app.handleTelemetry))
 	mux.HandleFunc("GET /api/executions/incidents", app.authAPI(app.handleIncidents))
+	mux.HandleFunc("GET /api/scheduling/load", app.authAPI(app.handleSchedulingLoad))
 	mux.HandleFunc("GET /api/clients", app.authAPI(app.handleClients))
 	mux.HandleFunc("GET /api/stats", app.authAPI(app.handleStats))
 	mux.HandleFunc("GET /api/projects", app.authAPI(app.handleListProjects))
