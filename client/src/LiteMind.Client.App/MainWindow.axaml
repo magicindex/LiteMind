@@ -431,9 +431,7 @@
                         Background="#FCFDFC" BorderBrush="#E7EDE9" BorderThickness="1"
                         Padding="14,0"
                         BoxShadow="0 4 14 0 #14000000"
-                        PointerPressed="OnMiniPillPointerPressed"
-                        PointerMoved="OnMiniPillPointerMoved"
-                        PointerReleased="OnMiniPillPointerReleased">
+                        PointerPressed="OnMiniPillPointerPressed">
                     <Grid ColumnDefinitions="Auto,*,Auto,Auto">
                         <Border x:Name="MiniExpandButton" Width="36" Height="36" CornerRadius="18"
                                 Background="#E8F7EF" Cursor="Hand"

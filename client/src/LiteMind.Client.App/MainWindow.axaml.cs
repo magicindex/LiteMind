@@ -85,9 +85,6 @@ public partial class MainWindow : Window
     private double _savedWidth = 1020;
     private double _savedHeight = 720;
     private bool _savedTopmost;
-    private PixelPoint? _miniDragOrigin;
-    private Point _miniDragStart;
-    private bool _miniGoldWasActive;
     private DispatcherTimer? _positionSaveTimer;
 
     public MainWindow()
@@ -1317,50 +1314,27 @@ public partial class MainWindow : Window
         {
             return;
         }
-        _miniDragOrigin = Position;
-        _miniDragStart = e.GetPosition(this);
-        e.Pointer.Capture(MiniPill);
+        // 改用系统级拖动（WM_NCLBUTTONDOWN）：由 Win32 直接处理窗口移动，
+        // 避免手动改 Position 在透明无边框窗口上每帧重绘合成导致的频闪。
+        // 仅当点击在胶囊本体上（非展开按钮）时才触发拖动，展开按钮已单独处理。
+        if (e.Source is not Border border || border.Name != nameof(MiniPill))
+        {
+            return;
+        }
+        try
+        {
+            BeginMoveDrag(e);
+        }
+        catch
+        {
+            // 某些环境下 BeginMoveDrag 偶发无效（如非活动窗口首次点击），静默回退。
+        }
         e.Handled = true;
-        // 拖动期间暂停鎏金旋转动画，避免 16ms 重绘与窗口移动叠加造成频闪/卡顿。
-        _miniGoldWasActive = MiniGold.IsActive;
-        MiniGold.IsActive = false;
     }
 
-    private void OnMiniPillPointerMoved(object? sender, PointerEventArgs e)
-    {
-        if (_miniDragOrigin is not { } origin)
-        {
-            return;
-        }
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-        {
-            _miniDragOrigin = null;
-            return;
-        }
-        var position = e.GetPosition(this);
-        var scale = RenderScaling;
-        var dx = (position.X - _miniDragStart.X) * scale;
-        var dy = (position.Y - _miniDragStart.Y) * scale;
-        // 节流：累计位移不足 2 物理像素时不更新窗口位置，减少合成器重绘压力。
-        if (Math.Abs(dx) < 2 && Math.Abs(dy) < 2)
-        {
-            return;
-        }
-        Position = new PixelPoint(
-            origin.X + (int)Math.Round(dx),
-            origin.Y + (int)Math.Round(dy));
-    }
+    // mini 拖动已改用系统级 BeginMoveDrag()（在 OnMiniPillPointerPressed 内），
+    // 不再需要手动 PointerMoved / PointerReleased 处理窗口位置。
 
-    private void OnMiniPillPointerReleased(object? sender, PointerReleasedEventArgs e)
-    {
-        _miniDragOrigin = null;
-        e.Pointer.Capture(null);
-        // 松手后恢复鎏金旋转动画（若原状态为激活）。
-        if (_miniGoldWasActive)
-        {
-            MiniGold.IsActive = true;
-        }
-    }
 
     private void SetStatusText(string text)
     {
