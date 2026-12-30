@@ -1,6 +1,6 @@
 appname=cyberzero.litemind
-version=0.1.45
-changelog=删除高级页顶部能力列表表格，仅保留下方实际可操作的开关与面板。
+version=0.1.46
+changelog=高级页重排为分组卡片式布局（识别能力/多终端协同调度/运行监控/异常分析），统一标题层级、间距与卡片样式，更清晰美观。
 display_name=弱机智能 LiteMind
 desc=<b>弱机智能 LiteMind — 软件简介</b><br><br>LiteMind 是一套键鼠录制与自动回放工具，由飞牛 fnOS 服务端和 Windows 客户端组成。它把鼠标点击、拖动、键盘输入、文本粘贴、等待等操作录制为可视化「积木流程」，既能在本机单机回放，也能由飞牛服务端统一管理、下发到多台 Windows 客户端批量执行，适合重复性桌面操作的无人值守自动化。
 source=thirdparty

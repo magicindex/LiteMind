@@ -222,6 +222,15 @@ tr:last-child td { border-bottom: 0; }
 .project-menu button:hover { background: var(--brand-soft); }
 .project-menu button.danger { color: var(--danger); }
 .hint { color: var(--muted); font-size: 12px; }
+
+/* 高级页分组卡片 */
+.adv-card { margin: 0 0 16px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.adv-card-title { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--text); }
+.adv-card-title::before { content: ""; width: 4px; height: 16px; border-radius: 2px; background: var(--brand); }
+.adv-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--border); }
+.adv-row:first-of-type { border-top: 0; }
+.adv-row label { flex: 1; min-width: 200px; font-size: 13px; color: var(--text); }
+.adv-row input[type="number"] { width: 64px; height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-muted); color: var(--text); font: inherit; font-size: 13px; }
 /* 服务器识别实时统计面板 */
 .telemetry-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 12px 0; }
 .telemetry-card { background: rgba(11,144,95,.05); border: 1px solid rgba(11,144,95,.15); border-radius: 10px; padding: 14px; }
@@ -676,78 +685,85 @@ button:disabled { opacity: .45; cursor: not-allowed; }
       <h2>高级 · 服务器辅助客户端</h2>
     </div>
 
-    <h4>服务器识别开关</h4>
-    <div class="settings-add">
-      <label class="settings-check"><input id="advServerVision" type="checkbox" /> 启用服务端视觉识别（客户端本地找图失败时，由服务端重算兜底）</label>
-      <button id="advSaveVision" class="small" type="button">保存视觉识别</button>
-    </div>
-    <p class="hint">开启后，客户端执行到找图节点若本地置信度不足或无候选，会把搜索区截图与参考图发到本服务端重算 ZNCC 匹配；服务端不可达时自动回退本地坐标，不影响现有执行。默认关闭。</p>
-
-    <div class="settings-add">
-      <label class="settings-check"><input id="advServerOcr" type="checkbox" /> 启用服务端文字识别（Tesseract OCR）</label>
-      <button id="advSaveOcr" class="small" type="button">保存文字识别</button>
-    </div>
-    <p class="hint" id="advOcrHint">用于「定位文字 / 文字附近偏移点击 / 文字存在判断」。依赖系统安装 tesseract-ocr 与 chi_sim 中文包。</p>
-
-    <h4>多终端协同调度</h4>
-    <div class="settings-add">
-      <label class="settings-check">每台客户端同时执行上限
-        <input id="advMaxConcurrent" type="number" min="1" max="4" value="1" style="width:60px;" />
-      </label>
-      <button id="advSaveConcurrent" class="small" type="button">保存并发上限</button>
-    </div>
-    <p class="hint">默认 1：同一终端同一时刻只跑一个远程任务，新任务自动排队等待，避免键鼠资源争用。调大可并行但可能争抢键鼠资源（范围 1-4）。</p>
-    <div class="table-wrap">
-      <table class="telemetry-table">
-        <thead><tr><th>终端</th><th>在线</th><th>运行中</th><th>上限</th><th>状态</th></tr></thead>
-        <tbody id="schedClients"><tr><td colspan="5" class="telemetry-empty">暂无终端</td></tr></tbody>
-      </table>
-    </div>
-    <p class="hint">实时显示每台终端的负载：闲置 / 运行中 / 满载。满载的终端下发任务时会自动跳过，由空闲终端执行。</p>
-
-    <h4>服务器识别实时统计</h4>
-    <div class="telemetry-grid">
-      <div class="telemetry-card">
-        <div class="telemetry-label">视觉识别调用</div>
-        <div class="telemetry-value" id="tmVisionCalls">0</div>
-        <div class="telemetry-sub" id="tmVisionSub">命中 0 · 平均 0ms</div>
+    <!-- 卡片一：识别能力 -->
+    <div class="adv-card">
+      <div class="adv-card-title">识别能力</div>
+      <div class="adv-row">
+        <label class="settings-check"><input id="advServerVision" type="checkbox" /> 服务端视觉识别（本地找图失败时由服务端重算兜底）</label>
+        <button id="advSaveVision" class="small" type="button">保存</button>
       </div>
-      <div class="telemetry-card">
-        <div class="telemetry-label">文字识别调用</div>
-        <div class="telemetry-value" id="tmOcrCalls">0</div>
-        <div class="telemetry-sub" id="tmOcrSub">命中 0 · 平均 0ms</div>
+      <div class="adv-row">
+        <label class="settings-check"><input id="advServerOcr" type="checkbox" /> 服务端文字识别（Tesseract OCR）</label>
+        <button id="advSaveOcr" class="small" type="button">保存</button>
       </div>
-      <div class="telemetry-card">
-        <div class="telemetry-label">累计计算耗时</div>
-        <div class="telemetry-value" id="tmTotalMs">0</div>
-        <div class="telemetry-sub" id="tmTotalSub">0 次调用</div>
-      </div>
-    </div>
-    <div class="table-wrap">
-      <table class="telemetry-table">
-        <thead><tr><th>时间</th><th>类型</th><th>耗时</th><th>规模</th><th>结果</th></tr></thead>
-        <tbody id="tmEntries"><tr><td colspan="5" class="telemetry-empty">暂无识别调用记录</td></tr></tbody>
-      </table>
+      <p class="hint" id="advOcrHint">用于「定位文字 / 文字附近偏移点击 / 文字存在判断」。依赖系统安装 tesseract-ocr 与 chi_sim 中文包。</p>
     </div>
 
-    <h4>异常分析与恢复</h4>
-    <div class="telemetry-grid">
-      <div class="telemetry-card">
-        <div class="telemetry-label">最近失败总数</div>
-        <div class="telemetry-value" id="incTotal">0</div>
-        <div class="telemetry-sub" id="incTotalSub">近 50 条</div>
+    <!-- 卡片二：多终端协同调度 -->
+    <div class="adv-card">
+      <div class="adv-card-title">多终端协同调度</div>
+      <div class="adv-row">
+        <label>每台客户端同时执行上限（默认 1：同一终端同时只跑一个远程任务，新任务自动排队，避免键鼠争用）</label>
+        <input id="advMaxConcurrent" type="number" min="1" max="4" value="1" />
+        <button id="advSaveConcurrent" class="small" type="button">保存</button>
       </div>
-      <div class="telemetry-card">
-        <div class="telemetry-label">按类型分布</div>
-        <div class="telemetry-value" id="incBreakdown">—</div>
-        <div class="telemetry-sub" id="incBreakdownSub">找图 / 文字 / 环境 / 网络</div>
+      <div class="table-wrap">
+        <table class="telemetry-table">
+          <thead><tr><th>终端</th><th>在线</th><th>运行中</th><th>上限</th><th>状态</th></tr></thead>
+          <tbody id="schedClients"><tr><td colspan="5" class="telemetry-empty">暂无终端</td></tr></tbody>
+        </table>
       </div>
     </div>
-    <div class="table-wrap">
-      <table class="telemetry-table">
-        <thead><tr><th>时间</th><th>项目</th><th>终端</th><th>分类</th><th>错误 / 恢复建议</th></tr></thead>
-        <tbody id="incEntries"><tr><td colspan="5" class="telemetry-empty">暂无失败执行记录</td></tr></tbody>
-      </table>
+
+    <!-- 卡片三：运行监控 -->
+    <div class="adv-card">
+      <div class="adv-card-title">运行监控</div>
+      <div class="telemetry-grid">
+        <div class="telemetry-card">
+          <div class="telemetry-label">视觉识别调用</div>
+          <div class="telemetry-value" id="tmVisionCalls">0</div>
+          <div class="telemetry-sub" id="tmVisionSub">命中 0 · 平均 0ms</div>
+        </div>
+        <div class="telemetry-card">
+          <div class="telemetry-label">文字识别调用</div>
+          <div class="telemetry-value" id="tmOcrCalls">0</div>
+          <div class="telemetry-sub" id="tmOcrSub">命中 0 · 平均 0ms</div>
+        </div>
+        <div class="telemetry-card">
+          <div class="telemetry-label">累计计算耗时</div>
+          <div class="telemetry-value" id="tmTotalMs">0</div>
+          <div class="telemetry-sub" id="tmTotalSub">0 次调用</div>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="telemetry-table">
+          <thead><tr><th>时间</th><th>类型</th><th>耗时</th><th>规模</th><th>结果</th></tr></thead>
+          <tbody id="tmEntries"><tr><td colspan="5" class="telemetry-empty">暂无识别调用记录</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 卡片四：异常分析与恢复 -->
+    <div class="adv-card">
+      <div class="adv-card-title">异常分析与恢复</div>
+      <div class="telemetry-grid">
+        <div class="telemetry-card">
+          <div class="telemetry-label">最近失败总数</div>
+          <div class="telemetry-value" id="incTotal">0</div>
+          <div class="telemetry-sub" id="incTotalSub">近 50 条</div>
+        </div>
+        <div class="telemetry-card">
+          <div class="telemetry-label">按类型分布</div>
+          <div class="telemetry-value" id="incBreakdown">—</div>
+          <div class="telemetry-sub" id="incBreakdownSub">找图 / 文字 / 环境 / 网络</div>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="telemetry-table">
+          <thead><tr><th>时间</th><th>项目</th><th>终端</th><th>分类</th><th>错误 / 恢复建议</th></tr></thead>
+          <tbody id="incEntries"><tr><td colspan="5" class="telemetry-empty">暂无失败执行记录</td></tr></tbody>
+        </table>
+      </div>
     </div>
   </section>
   </div>
