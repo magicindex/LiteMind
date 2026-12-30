@@ -87,6 +87,7 @@ public partial class MainWindow : Window
     private bool _savedTopmost;
     private PixelPoint? _miniDragOrigin;
     private Point _miniDragStart;
+    private bool _miniGoldWasActive;
     private DispatcherTimer? _positionSaveTimer;
 
     public MainWindow()
@@ -1320,6 +1321,9 @@ public partial class MainWindow : Window
         _miniDragStart = e.GetPosition(this);
         e.Pointer.Capture(MiniPill);
         e.Handled = true;
+        // 拖动期间暂停鎏金旋转动画，避免 16ms 重绘与窗口移动叠加造成频闪/卡顿。
+        _miniGoldWasActive = MiniGold.IsActive;
+        MiniGold.IsActive = false;
     }
 
     private void OnMiniPillPointerMoved(object? sender, PointerEventArgs e)
@@ -1335,15 +1339,27 @@ public partial class MainWindow : Window
         }
         var position = e.GetPosition(this);
         var scale = RenderScaling;
+        var dx = (position.X - _miniDragStart.X) * scale;
+        var dy = (position.Y - _miniDragStart.Y) * scale;
+        // 节流：累计位移不足 2 物理像素时不更新窗口位置，减少合成器重绘压力。
+        if (Math.Abs(dx) < 2 && Math.Abs(dy) < 2)
+        {
+            return;
+        }
         Position = new PixelPoint(
-            origin.X + (int)Math.Round((position.X - _miniDragStart.X) * scale),
-            origin.Y + (int)Math.Round((position.Y - _miniDragStart.Y) * scale));
+            origin.X + (int)Math.Round(dx),
+            origin.Y + (int)Math.Round(dy));
     }
 
     private void OnMiniPillPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
         _miniDragOrigin = null;
         e.Pointer.Capture(null);
+        // 松手后恢复鎏金旋转动画（若原状态为激活）。
+        if (_miniGoldWasActive)
+        {
+            MiniGold.IsActive = true;
+        }
     }
 
     private void SetStatusText(string text)
