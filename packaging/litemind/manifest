@@ -1,6 +1,6 @@
 appname=cyberzero.litemind
-version=0.1.35
-changelog=HTTP 服务默认仅监听 IPv4（0.0.0.0），不再监听公网 IPv6，消除服务直接暴露风险；可通过环境变量 LITEMIND_BIND 调整绑定地址。
+version=0.1.36
+changelog=HTTP 服务显式使用 tcp4 协议栈监听（0.0.0.0:7801），从内核层面杜绝 IPv6 监听，消除公网暴露风险；可通过环境变量 LITEMIND_BIND 调整绑定的 IPv4 地址。
 display_name=弱机智能 LiteMind
 desc=<b>弱机智能 LiteMind — 软件简介</b><br><br>LiteMind 是一套键鼠录制与自动回放工具，由飞牛 fnOS 服务端和 Windows 客户端组成。它把鼠标点击、拖动、键盘输入、文本粘贴、等待等操作录制为可视化「积木流程」，既能在本机单机回放，也能由飞牛服务端统一管理、下发到多台 Windows 客户端批量执行，适合重复性桌面操作的无人值守自动化。
 source=thirdparty

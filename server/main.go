@@ -28,7 +28,7 @@ import (
 
 var (
 	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.15" 注入
-	appVersion   = "0.1.35"
+	appVersion   = "0.1.36"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"
@@ -3261,7 +3261,7 @@ func main() {
 		}
 	}
 
-	// 监听地址：默认只绑定 IPv4 所有网卡（0.0.0.0），不监听 IPv6，
+	// 监听地址：显式使用 tcp4 协议栈，只绑定 IPv4，绝不监听 IPv6，
 	// 避免服务直接暴露到公网 IPv6。局域网 IPv4 客户端仍可正常连接。
 	// 如需收紧到本机回环，用户可设置 LITEMIND_BIND=127.0.0.1；
 	// 如需绑定指定网卡，设为具体 IPv4 地址（如 192.168.3.201）。
@@ -3269,8 +3269,12 @@ func main() {
 	if bindAddr == "" {
 		bindAddr = "0.0.0.0"
 	}
+	listenAddr := net.JoinHostPort(bindAddr, port)
+	ln, err := net.Listen("tcp4", listenAddr)
+	if err != nil {
+		log.Fatalf("HTTP 监听失败（tcp4 %s）: %v", listenAddr, err)
+	}
 	srv := &http.Server{
-		Addr:              net.JoinHostPort(bindAddr, port),
 		Handler:           withLogging(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		// 写超时兜底：个别接口（用户管理）在持锁期间写响应，慢客户端/半开连接
@@ -3278,6 +3282,6 @@ func main() {
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
-	log.Printf("HTTP 监听 %s（由 LITEMIND_BIND 控制，默认仅本机回环）", srv.Addr)
-	log.Fatal(srv.ListenAndServe())
+	log.Printf("HTTP 监听 tcp4 %s（由 LITEMIND_BIND 控制，仅 IPv4，不监听 IPv6）", listenAddr)
+	log.Fatal(srv.Serve(ln))
 }
