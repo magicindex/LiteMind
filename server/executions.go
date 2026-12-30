@@ -948,6 +948,16 @@ func parsePositiveQueryInt(r *http.Request, name string, defaultValue, maximum i
 	return value, nil
 }
 
+// handleIncidents 异常分析与恢复：聚合最近失败执行，分类并给出恢复建议，供高级页面板展示。
+func (a *App) handleIncidents(w http.ResponseWriter, r *http.Request) {
+	limit := 50
+	summary, entries := a.analyzeIncidents(limit)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"summary": summary,
+		"entries": entries,
+	})
+}
+
 func (a *App) handleListExecutions(w http.ResponseWriter, r *http.Request) {
 	page, err := parsePositiveQueryInt(r, "page", 1, 100000)
 	if err != nil {

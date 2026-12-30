@@ -682,7 +682,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
           <tr><td data-label="功能方向">服务器视觉识别</td><td data-label="预留能力">由服务端重算 ZNCC 匹配：客户端本地找图失败/置信度不足时，把搜索区截图与参考图发到服务端兜底，降低误配率。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
           <tr><td data-label="功能方向">服务器文字识别</td><td data-label="预留能力">由服务端 Tesseract OCR 识别搜索区文字，支持「定位文字 / 文字附近偏移点击 / 文字存在判断」。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
           <tr><td data-label="功能方向">执行环境校验</td><td data-label="预留能力">执行前检查客户端分辨率、缩放比例、目标窗口与屏幕状态。执行开始时自动对比当前屏幕与项目录制基线，不一致时在执行日志输出警告。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
-          <tr><td data-label="功能方向">异常分析与恢复</td><td data-label="预留能力">汇总执行异常，提供人工复核、恢复建议与任务续执行能力。</td><td data-label="当前状态"><span class="pill">已预留</span></td></tr>
+          <tr><td data-label="功能方向">异常分析与恢复</td><td data-label="预留能力">汇总执行异常，提供人工复核、恢复建议与任务续执行能力。自动分类失败原因（找图/文字/环境/网络）并给出对应恢复建议。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
           <tr><td data-label="功能方向">多终端协同调度</td><td data-label="预留能力">统一控制任务队列、并发数量和客户端负载，避免终端资源争用。</td><td data-label="当前状态"><span class="pill">已预留</span></td></tr>
         </tbody>
       </table>
@@ -726,6 +726,27 @@ button:disabled { opacity: .45; cursor: not-allowed; }
       </table>
     </div>
     <p class="hint">每 3 秒自动刷新。显示服务器实际参与的识别计算次数、耗时与命中情况，用于验证服务端兜底/识别是否真实生效。</p>
+
+    <h4>异常分析与恢复</h4>
+    <div class="telemetry-grid">
+      <div class="telemetry-card">
+        <div class="telemetry-label">最近失败总数</div>
+        <div class="telemetry-value" id="incTotal">0</div>
+        <div class="telemetry-sub" id="incTotalSub">近 50 条</div>
+      </div>
+      <div class="telemetry-card">
+        <div class="telemetry-label">按类型分布</div>
+        <div class="telemetry-value" id="incBreakdown">—</div>
+        <div class="telemetry-sub" id="incBreakdownSub">找图 / 文字 / 环境 / 网络</div>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="telemetry-table">
+        <thead><tr><th>时间</th><th>项目</th><th>终端</th><th>分类</th><th>错误 / 恢复建议</th></tr></thead>
+        <tbody id="incEntries"><tr><td colspan="5" class="telemetry-empty">暂无失败执行记录</td></tr></tbody>
+      </table>
+    </div>
+    <p class="hint">自动聚合最近失败执行，按错误模式分类并给出恢复建议。人工复核失败原因后，可从对应失败卡片续执行。</p>
   </section>
   </div>
 
@@ -1311,6 +1332,7 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     if (tab === 'logs' && typeof loadLogs === 'function') loadLogs();
     if (tab === 'advanced') loadAdvancedSwitches();
     if (tab === 'advanced') startTelemetryPolling();
+    if (tab === 'advanced') refreshIncidents();
   });
 });
 
@@ -1732,6 +1754,28 @@ async function refreshTelemetry() {
       return '<tr><td>' + time + '</td><td>' + kind + (e.mode && e.mode !== 'match' ? '/' + e.mode : '') + '</td><td>' + e.durationMs + 'ms</td><td>' + size + '</td><td>' + result + '</td></tr>';
     }).join('');
   } catch (err) { /* 轮询失败静默，下次重试 */ }
+}
+
+// -------- 异常分析与恢复：聚合失败执行，分类并给出恢复建议 --------
+async function refreshIncidents() {
+  try {
+    const data = await api('/api/executions/incidents');
+    const s = data.summary || {};
+    document.getElementById('incTotal').textContent = s.totalFailed || 0;
+    document.getElementById('incBreakdown').textContent =
+      '找图' + (s.inVision||0) + ' · 文字' + (s.inOcr||0) + ' · 环境' + (s.inEnv||0) + ' · 网络' + (s.inNetwork||0);
+    const body = document.getElementById('incEntries');
+    const entries = data.entries || [];
+    if (entries.length === 0) {
+      body.innerHTML = '<tr><td colspan="5" class="telemetry-empty">暂无失败执行记录</td></tr>';
+      return;
+    }
+    body.innerHTML = entries.map(e => {
+      const time = new Date(e.finishedAt).toLocaleString('zh-CN', {hour12: false});
+      const err = esc(e.error || '（无错误信息）') + (e.currentCard > 0 ? '（第' + e.currentCard + '卡片）' : '');
+      return '<tr><td>' + time + '</td><td>' + esc(e.projectName||'') + '</td><td>' + esc(e.clientName||'') + '</td><td><span class="telemetry-hit">' + esc(e.errorCategory||'其它') + '</span></td><td>' + err + '<br><span class="telemetry-sub">建议：' + esc(e.advice||'') + '</span></td></tr>';
+    }).join('');
+  } catch (err) { /* 静默 */ }
 }
 
 function renderUsers(users) {

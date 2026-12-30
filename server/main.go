@@ -28,7 +28,7 @@ import (
 
 var (
 	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.15" 注入
-	appVersion   = "0.1.38"
+	appVersion   = "0.1.39"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"
@@ -3252,6 +3252,7 @@ func main() {
 	mux.HandleFunc("POST /api/client/vision-match", app.authClient(app.handleVisionMatch))
 	mux.HandleFunc("POST /api/client/ocr-locate", app.authClient(app.handleOcrLocate))
 	mux.HandleFunc("GET /api/telemetry", app.authAPI(app.handleTelemetry))
+	mux.HandleFunc("GET /api/executions/incidents", app.authAPI(app.handleIncidents))
 	mux.HandleFunc("GET /api/clients", app.authAPI(app.handleClients))
 	mux.HandleFunc("GET /api/stats", app.authAPI(app.handleStats))
 	mux.HandleFunc("GET /api/projects", app.authAPI(app.handleListProjects))
