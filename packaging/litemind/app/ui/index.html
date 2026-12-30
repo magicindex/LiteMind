@@ -83,7 +83,7 @@ header {
 .brand span { display: block; color: var(--muted); font-size: 12px; }
 .actions { display: flex; align-items: center; gap: 10px; }
 main { width: min(1120px, 100%); margin: 0 auto; padding: 24px; display: grid; gap: 18px; }
-.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; }
 .stat {
   padding: 18px 20px;
   background: var(--surface);
@@ -546,6 +546,9 @@ button:disabled { opacity: .45; cursor: not-allowed; }
     <article class="stat"><span>在线终端</span><strong id="onlineCount">-</strong></article>
     <article class="stat"><span>终端总数</span><strong id="totalCount">-</strong></article>
     <article class="stat"><span>项目数</span><strong id="projectCount">-</strong></article>
+    <article class="stat"><span>视觉识别调用</span><strong id="tmVisionCalls">-</strong></article>
+    <article class="stat"><span>文字识别调用</span><strong id="tmOcrCalls">-</strong></article>
+    <article class="stat"><span>识别累计耗时</span><strong id="tmTotalMs">-</strong></article>
   </section>
 
   <div class="tabs" role="tablist">
@@ -718,23 +721,6 @@ button:disabled { opacity: .45; cursor: not-allowed; }
     <!-- 卡片三：运行监控 -->
     <div class="adv-card">
       <div class="adv-card-title">运行监控</div>
-      <div class="telemetry-grid">
-        <div class="telemetry-card">
-          <div class="telemetry-label">视觉识别调用</div>
-          <div class="telemetry-value" id="tmVisionCalls">0</div>
-          <div class="telemetry-sub" id="tmVisionSub">命中 0 · 平均 0ms</div>
-        </div>
-        <div class="telemetry-card">
-          <div class="telemetry-label">文字识别调用</div>
-          <div class="telemetry-value" id="tmOcrCalls">0</div>
-          <div class="telemetry-sub" id="tmOcrSub">命中 0 · 平均 0ms</div>
-        </div>
-        <div class="telemetry-card">
-          <div class="telemetry-label">累计计算耗时</div>
-          <div class="telemetry-value" id="tmTotalMs">0</div>
-          <div class="telemetry-sub" id="tmTotalSub">0 次调用</div>
-        </div>
-      </div>
       <div class="table-wrap">
         <table class="telemetry-table">
           <thead><tr><th>时间</th><th>类型</th><th>耗时</th><th>规模</th><th>结果</th></tr></thead>
@@ -1349,7 +1335,6 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     if (tab === 'executions' && typeof loadExecutions === 'function') loadExecutions();
     if (tab === 'logs' && typeof loadLogs === 'function') loadLogs();
     if (tab === 'advanced') loadAdvancedSwitches();
-    if (tab === 'advanced') startTelemetryPolling();
     if (tab === 'advanced') refreshIncidents();
   });
 });
@@ -1773,14 +1758,9 @@ async function refreshTelemetry() {
     document.getElementById('tmOcrCalls').textContent = s.ocrCalls || 0;
     const totalMs = (s.visionTotalMs || 0) + (s.ocrTotalMs || 0);
     document.getElementById('tmTotalMs').textContent = totalMs >= 1000 ? (totalMs/1000).toFixed(1) + 's' : totalMs + 'ms';
-    const totalCalls = (s.visionCalls || 0) + (s.ocrCalls || 0);
-    document.getElementById('tmTotalSub').textContent = totalCalls + ' 次调用';
-    const visionAvg = s.visionCalls > 0 ? Math.round(s.visionTotalMs / s.visionCalls) : 0;
-    document.getElementById('tmVisionSub').textContent = '命中 ' + (s.visionFound || 0) + ' · 平均 ' + visionAvg + 'ms';
-    const ocrAvg = s.ocrCalls > 0 ? Math.round(s.ocrTotalMs / s.ocrCalls) : 0;
-    document.getElementById('tmOcrSub').textContent = '命中 ' + (s.ocrFound || 0) + ' · 平均 ' + ocrAvg + 'ms';
-    // 最近记录
+    // 最近记录（仅高级页存在该表时渲染）
     const body = document.getElementById('tmEntries');
+    if (!body) return;
     const entries = data.entries || [];
     if (entries.length === 0) {
       body.innerHTML = '<tr><td colspan="5" class="telemetry-empty">暂无识别调用记录</td></tr>';
@@ -2327,6 +2307,8 @@ refresh();
 loadExecutions();
 setInterval(refresh, 5000);
 setInterval(loadExecutions, 5000);
+// 监控统计全局常驻轮询（顶部卡片 + 高级页记录表）
+startTelemetryPolling();
 // 版本检测结果由服务端缓存，前端每 5 分钟取一次即可。
 setInterval(loadUpdateCheck, 300000);
 
