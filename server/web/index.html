@@ -222,6 +222,17 @@ tr:last-child td { border-bottom: 0; }
 .project-menu button:hover { background: var(--brand-soft); }
 .project-menu button.danger { color: var(--danger); }
 .hint { color: var(--muted); font-size: 12px; }
+/* 服务器识别实时统计面板 */
+.telemetry-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 12px 0; }
+.telemetry-card { background: rgba(11,144,95,.05); border: 1px solid rgba(11,144,95,.15); border-radius: 10px; padding: 14px; }
+.telemetry-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.telemetry-value { font-size: 26px; font-weight: 700; color: var(--brand); }
+.telemetry-sub { font-size: 11px; color: var(--muted); margin-top: 4px; }
+.telemetry-table td, .telemetry-table th { font-size: 12px; }
+.telemetry-empty { text-align: center; color: var(--muted); padding: 16px; }
+.telemetry-hit { color: var(--brand); font-weight: 600; }
+.telemetry-miss { color: #c0392b; }
+@media (max-width: 640px) { .telemetry-grid { grid-template-columns: 1fr; } }
 .send-modal { position: fixed; inset: 0; background: rgba(11, 27, 20, .38); display: grid; place-items: center; padding: 20px; z-index: 60; }
 /* 执行详情可能从「项目执行日志」弹窗里打开，必须压在其它弹窗之上，否则会藏在底层看不到 */
 #executionModal { z-index: 70; }
@@ -689,6 +700,32 @@ button:disabled { opacity: .45; cursor: not-allowed; }
       <button id="advSaveOcr" class="small" type="button">保存文字识别</button>
     </div>
     <p class="hint" id="advOcrHint">用于「定位文字 / 文字附近偏移点击 / 文字存在判断」。依赖系统安装 tesseract-ocr 与 chi_sim 中文包。</p>
+
+    <h4>服务器识别实时统计</h4>
+    <div class="telemetry-grid">
+      <div class="telemetry-card">
+        <div class="telemetry-label">视觉识别调用</div>
+        <div class="telemetry-value" id="tmVisionCalls">0</div>
+        <div class="telemetry-sub" id="tmVisionSub">命中 0 · 平均 0ms</div>
+      </div>
+      <div class="telemetry-card">
+        <div class="telemetry-label">文字识别调用</div>
+        <div class="telemetry-value" id="tmOcrCalls">0</div>
+        <div class="telemetry-sub" id="tmOcrSub">命中 0 · 平均 0ms</div>
+      </div>
+      <div class="telemetry-card">
+        <div class="telemetry-label">累计计算耗时</div>
+        <div class="telemetry-value" id="tmTotalMs">0</div>
+        <div class="telemetry-sub" id="tmTotalSub">0 次调用</div>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="telemetry-table">
+        <thead><tr><th>时间</th><th>类型</th><th>耗时</th><th>规模</th><th>结果</th></tr></thead>
+        <tbody id="tmEntries"><tr><td colspan="5" class="telemetry-empty">暂无识别调用记录</td></tr></tbody>
+      </table>
+    </div>
+    <p class="hint">每 3 秒自动刷新。显示服务器实际参与的识别计算次数、耗时与命中情况，用于验证服务端兜底/识别是否真实生效。</p>
   </section>
   </div>
 
@@ -1273,6 +1310,7 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     if (tab === 'executions' && typeof loadExecutions === 'function') loadExecutions();
     if (tab === 'logs' && typeof loadLogs === 'function') loadLogs();
     if (tab === 'advanced') loadAdvancedSwitches();
+    if (tab === 'advanced') startTelemetryPolling();
   });
 });
 
@@ -1649,6 +1687,51 @@ async function loadAdvancedSwitches() {
   } catch (err) {
     await showAlert('加载高级开关失败：' + err.message);
   }
+}
+
+// -------- 服务器识别实时统计：3 秒轮询，渲染调用次数、耗时、命中率与最近记录 --------
+let telemetryTimer = null;
+function startTelemetryPolling() {
+  if (telemetryTimer) return;
+  refreshTelemetry();
+  telemetryTimer = setInterval(refreshTelemetry, 3000);
+}
+function stopTelemetryPolling() {
+  if (telemetryTimer) { clearInterval(telemetryTimer); telemetryTimer = null; }
+}
+async function refreshTelemetry() {
+  try {
+    const data = await api('/api/telemetry');
+    const s = data.stats || {};
+    document.getElementById('tmVisionCalls').textContent = s.visionCalls || 0;
+    document.getElementById('tmOcrCalls').textContent = s.ocrCalls || 0;
+    const totalMs = (s.visionTotalMs || 0) + (s.ocrTotalMs || 0);
+    document.getElementById('tmTotalMs').textContent = totalMs >= 1000 ? (totalMs/1000).toFixed(1) + 's' : totalMs + 'ms';
+    const totalCalls = (s.visionCalls || 0) + (s.ocrCalls || 0);
+    document.getElementById('tmTotalSub').textContent = totalCalls + ' 次调用';
+    const visionAvg = s.visionCalls > 0 ? Math.round(s.visionTotalMs / s.visionCalls) : 0;
+    document.getElementById('tmVisionSub').textContent = '命中 ' + (s.visionFound || 0) + ' · 平均 ' + visionAvg + 'ms';
+    const ocrAvg = s.ocrCalls > 0 ? Math.round(s.ocrTotalMs / s.ocrCalls) : 0;
+    document.getElementById('tmOcrSub').textContent = '命中 ' + (s.ocrFound || 0) + ' · 平均 ' + ocrAvg + 'ms';
+    // 最近记录
+    const body = document.getElementById('tmEntries');
+    const entries = data.entries || [];
+    if (entries.length === 0) {
+      body.innerHTML = '<tr><td colspan="5" class="telemetry-empty">暂无识别调用记录</td></tr>';
+      return;
+    }
+    body.innerHTML = entries.map(e => {
+      const time = new Date(e.at).toLocaleTimeString('zh-CN', {hour12: false});
+      const kind = e.kind === 'vision' ? '视觉' : '文字';
+      const size = e.kind === 'vision'
+        ? (e.areaPixels / 1000).toFixed(0) + 'k px' + (e.templateW ? ' · ' + e.templateW + '×' + e.templateH : '')
+        : (e.areaPixels / 1000).toFixed(0) + 'k px' + (e.target ? ' · 「' + esc(e.target) + '」' : '');
+      const result = e.found
+        ? '<span class="telemetry-hit">✓ ' + esc(e.reason || '命中') + '</span>'
+        : '<span class="telemetry-miss">✗ ' + esc(e.reason || '未命中') + '</span>';
+      return '<tr><td>' + time + '</td><td>' + kind + (e.mode && e.mode !== 'match' ? '/' + e.mode : '') + '</td><td>' + e.durationMs + 'ms</td><td>' + size + '</td><td>' + result + '</td></tr>';
+    }).join('');
+  } catch (err) { /* 轮询失败静默，下次重试 */ }
 }
 
 function renderUsers(users) {

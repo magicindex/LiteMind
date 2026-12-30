@@ -28,7 +28,7 @@ import (
 
 var (
 	// appVersion 可通过 go build -ldflags "-X main.appVersion=0.1.15" 注入
-	appVersion   = "0.1.36"
+	appVersion   = "0.1.37"
 	appAuthor    = "cyberzero"
 	appLicense   = "GPL-3.0"
 	appCopyright = "Copyright © 2026 cyberzero · 依据 GPL-3.0 许可分发"
@@ -812,6 +812,9 @@ type App struct {
 	updateCheck    updateCheckStatus
 	notifiedServer string
 	notifiedClient string
+
+	// 服务器识别实时统计：视觉/文字识别每次调用的耗时与命中情况。
+	telemetry *telemetry
 
 	presenceMu      sync.Mutex
 	offlineNotified map[string]bool
@@ -2775,12 +2778,29 @@ func (a *App) handleVisionMatch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "参考图无效"})
 		return
 	}
+	start := time.Now()
 	hit := matchRegion(template, req.TemplateW, req.TemplateH, area, req.AreaW, req.AreaH,
 		req.AreaLeft, req.AreaTop, req.CenterX, req.CenterY, req.Radius)
+	elapsed := time.Since(start).Milliseconds()
+	entry := telemetryEntry{
+		Kind:       "vision",
+		Mode:       "match",
+		Duration:   elapsed,
+		AreaPixels: req.AreaW * req.AreaH,
+		TemplateW:  req.TemplateW,
+		TemplateH:  req.TemplateH,
+		Client:     strings.Split(r.RemoteAddr, ":")[0],
+	}
 	if hit == nil {
+		entry.Found = false
+		entry.Reason = "未找到可靠候选"
+		a.telemetry.record(entry)
 		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "服务端未找到可靠候选"})
 		return
 	}
+	entry.Found = true
+	entry.Reason = "命中 score=" + formatScore(hit.Score)
+	a.telemetry.record(entry)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"found":       true,
 		"x":           hit.X,
@@ -2843,26 +2863,55 @@ func (a *App) handleOcrLocate(w http.ResponseWriter, r *http.Request) {
 	if mode == "" {
 		mode = "locate"
 	}
+	start := time.Now()
 	hit, err := recognizeText(area, req.AreaW, req.AreaH, req.Target, req.AreaLeft, req.AreaTop, mode)
+	elapsed := time.Since(start).Milliseconds()
+	entry := telemetryEntry{
+		Kind:       "ocr",
+		Mode:       mode,
+		Duration:   elapsed,
+		AreaPixels: req.AreaW * req.AreaH,
+		Target:     req.Target,
+		Client:     strings.Split(r.RemoteAddr, ":")[0],
+	}
 	if err != nil {
+		entry.Found = false
+		entry.Reason = "OCR 调用失败"
+		a.telemetry.record(entry)
 		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "OCR 调用失败：" + err.Error()})
 		return
 	}
 	if hit == nil {
+		entry.Found = false
+		entry.Reason = "未识别到文字"
+		a.telemetry.record(entry)
 		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "未识别到文字"})
 		return
 	}
 	// exists 模式：判断是否命中（Conf>0 即目标词存在）。
 	if mode == "exists" {
 		found := hit.Conf > 0
+		entry.Found = found
+		if found {
+			entry.Reason = "目标词存在"
+		} else {
+			entry.Reason = "目标词不存在"
+		}
+		a.telemetry.record(entry)
 		writeJSON(w, http.StatusOK, map[string]any{"found": found, "allText": hit.AllText})
 		return
 	}
 	// locate 模式：Conf==0 表示未匹配到目标词。
 	if hit.Conf <= 0 {
+		entry.Found = false
+		entry.Reason = "未匹配到目标文字"
+		a.telemetry.record(entry)
 		writeJSON(w, http.StatusOK, map[string]any{"found": false, "reason": "未匹配到目标文字", "allText": hit.AllText})
 		return
 	}
+	entry.Found = true
+	entry.Reason = "命中「" + hit.Text + "」"
+	a.telemetry.record(entry)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"found":   true,
 		"x":       hit.X,
@@ -2872,6 +2921,15 @@ func (a *App) handleOcrLocate(w http.ResponseWriter, r *http.Request) {
 		"conf":    hit.Conf,
 		"text":    hit.Text,
 		"allText": hit.AllText,
+	})
+}
+
+// handleTelemetry 返回服务器识别实时统计与最近调用记录，供高级页面面板展示。
+func (a *App) handleTelemetry(w http.ResponseWriter, r *http.Request) {
+	stats, entries := a.telemetry.snapshot()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"stats":   stats,
+		"entries": entries,
 	})
 }
 
@@ -3137,6 +3195,7 @@ func main() {
 		settingsPath:    settingsPath,
 		settings:        settings,
 		offlineNotified: make(map[string]bool),
+		telemetry:       newTelemetry(),
 	}
 	app.restoreClientPresence()
 	go executions.runRetentionCleaner()
@@ -3192,6 +3251,7 @@ func main() {
 	mux.HandleFunc("POST /api/client/executions/{id}/finish", app.authClient(app.handleClientFinishExecution))
 	mux.HandleFunc("POST /api/client/vision-match", app.authClient(app.handleVisionMatch))
 	mux.HandleFunc("POST /api/client/ocr-locate", app.authClient(app.handleOcrLocate))
+	mux.HandleFunc("GET /api/telemetry", app.authAPI(app.handleTelemetry))
 	mux.HandleFunc("GET /api/clients", app.authAPI(app.handleClients))
 	mux.HandleFunc("GET /api/stats", app.authAPI(app.handleStats))
 	mux.HandleFunc("GET /api/projects", app.authAPI(app.handleListProjects))
