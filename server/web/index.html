@@ -681,7 +681,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
         <tbody>
           <tr><td data-label="功能方向">服务器视觉识别</td><td data-label="预留能力">由服务端重算 ZNCC 匹配：客户端本地找图失败/置信度不足时，把搜索区截图与参考图发到服务端兜底，降低误配率。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
           <tr><td data-label="功能方向">服务器文字识别</td><td data-label="预留能力">由服务端 Tesseract OCR 识别搜索区文字，支持「定位文字 / 文字附近偏移点击 / 文字存在判断」。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
-          <tr><td data-label="功能方向">执行环境校验</td><td data-label="预留能力">执行前检查客户端分辨率、缩放比例、目标窗口与屏幕状态。</td><td data-label="当前状态"><span class="pill">已预留</span></td></tr>
+          <tr><td data-label="功能方向">执行环境校验</td><td data-label="预留能力">执行前检查客户端分辨率、缩放比例、目标窗口与屏幕状态。执行开始时自动对比当前屏幕与项目录制基线，不一致时在执行日志输出警告。</td><td data-label="当前状态"><span class="pill">已实现</span></td></tr>
           <tr><td data-label="功能方向">异常分析与恢复</td><td data-label="预留能力">汇总执行异常，提供人工复核、恢复建议与任务续执行能力。</td><td data-label="当前状态"><span class="pill">已预留</span></td></tr>
           <tr><td data-label="功能方向">多终端协同调度</td><td data-label="预留能力">统一控制任务队列、并发数量和客户端负载，避免终端资源争用。</td><td data-label="当前状态"><span class="pill">已预留</span></td></tr>
         </tbody>

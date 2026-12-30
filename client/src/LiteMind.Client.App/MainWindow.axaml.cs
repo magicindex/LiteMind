@@ -664,6 +664,14 @@ public partial class MainWindow : Window
         return true;
     }
 
+    /// <summary>采集当前主屏幕的分辨率与 DPI 缩放（供录制基线 / 执行环境校验复用）。</summary>
+    private ScreenInfo CaptureCurrentScreenInfo()
+    {
+        var screen = Screens.Primary;
+        var b = screen?.Bounds ?? new PixelRect(0, 0, 0, 0);
+        return new ScreenInfo { Width = b.Width, Height = b.Height, DpiScale = screen?.Scaling ?? 1.0 };
+    }
+
     /// <summary>用当前 ServerClient 会话令牌向服务器注册本终端。</summary>
     private async Task<RegisterResult> RegisterCurrentAsync()
     {
@@ -677,12 +685,7 @@ public partial class MainWindow : Window
             Hostname = Environment.MachineName,
             Os = RuntimeInformation.OSDescription,
             Version = AppInfo.Version,
-            Screen = new ScreenInfo
-            {
-                Width = bounds.Width,
-                Height = bounds.Height,
-                DpiScale = scale
-            }
+            Screen = CaptureCurrentScreenInfo()
         }, CancellationToken.None);
     }
 
@@ -1468,7 +1471,8 @@ public partial class MainWindow : Window
                         Name = name,
                         Steps = _lastRecording,
                         CreatedAt = DateTimeOffset.Now,
-                        UpdatedAt = DateTimeOffset.Now
+                        UpdatedAt = DateTimeOffset.Now,
+                        RecordedScreen = CaptureCurrentScreenInfo()
                     };
                     LocalProjectStore.Save(project);
                     ProjectNameBox.Text = name;
@@ -1824,7 +1828,8 @@ public partial class MainWindow : Window
                 onHuman: (step, index, total, ct) => PromptHumanStepAsync(project, step, index, total, ct),
                 captureGray: PlatformFactory.CaptureRegionGray,
                 server: _server,
-                ocrEnabled: _ocrEnabled);
+                ocrEnabled: _ocrEnabled,
+                probeScreen: CaptureCurrentScreenInfo);
             for (var i = 0; i < loops; i++)
             {
                 _runCurrentLoop = i + 1;

@@ -15,6 +15,9 @@ public sealed class ProjectDoc
 
     /// <summary>仅本地项目库使用：对应的服务器项目 Id。</summary>
     public string? ServerId { get; set; }
+
+    /// <summary>录制时的客户端环境基线（分辨率/DPI），执行前用于校验当前环境是否与录制时一致。</summary>
+    public ScreenInfo? RecordedScreen { get; set; }
 }
 
 /// <summary>服务器下发的远程任务，需要客户端确认后执行。</summary>

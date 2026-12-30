@@ -62,7 +62,8 @@ public sealed class StepExecutor
         HumanStepHandler? onHuman = null,
         Func<int, int, int, int, byte[], bool>? captureGray = null,
         ServerClient? server = null,
-        bool ocrEnabled = false)
+        bool ocrEnabled = false,
+        Func<ScreenInfo>? probeScreen = null)
     {
         _input = input;
         _windows = windows;
@@ -77,11 +78,54 @@ public sealed class StepExecutor
         _captureGray = captureGray;
         _server = server;
         _ocrEnabled = ocrEnabled;
+        _probeScreen = probeScreen;
+    }
+
+    /// <summary>执行前采集当前屏幕环境的回调（分辨率/DPI）；为 null 则跳过环境校验。</summary>
+    private readonly Func<ScreenInfo>? _probeScreen;
+
+    /// <summary>执行前环境校验：对比当前屏幕与项目录制基线，把结果写入执行日志。</summary>
+    private void CheckExecutionEnvironment(ProjectDoc project)
+    {
+        if (_probeScreen == null) return;
+        ScreenInfo cur;
+        try { cur = _probeScreen(); }
+        catch (Exception ex) { _log($"[环境校验] 当前屏幕采集失败：{ex.Message}"); return; }
+
+        if (cur.Width <= 0 || cur.Height <= 0)
+        {
+            _log("[环境校验] 无法读取当前屏幕分辨率，跳过校验");
+            return;
+        }
+
+        var baseline = project.RecordedScreen;
+        if (baseline == null || baseline.Width <= 0)
+        {
+            // 无基线：仅记录当前环境，作为本次执行的基线留存。
+            _log($"[环境校验] 当前环境 {cur.Width}×{cur.Height} @{(int)(cur.DpiScale * 100)}%（项目无录制基线，已记录当前环境）");
+            return;
+        }
+
+        _log($"[环境校验] 当前 {cur.Width}×{cur.Height} @{(int)(cur.DpiScale * 100)}% / 录制基线 {baseline.Width}×{baseline.Height} @{(int)(baseline.DpiScale * 100)}%");
+
+        var warns = new List<string>();
+        if (cur.Width != baseline.Width || cur.Height != baseline.Height)
+            warns.Add($"分辨率不一致（录制 {baseline.Width}×{baseline.Height}，当前 {cur.Width}×{cur.Height}），找图坐标可能偏移");
+        if (Math.Abs(cur.DpiScale - baseline.DpiScale) > 0.05)
+            warns.Add($"缩放比例不一致（录制 {(int)(baseline.DpiScale * 100)}%，当前 {(int)(cur.DpiScale * 100)}%），UI 元素尺寸会变化");
+
+        if (warns.Count == 0)
+            _log("[环境校验] 通过：分辨率与缩放比例与录制环境一致");
+        else
+            foreach (var w in warns)
+                _log("[环境校验·警告] " + w);
     }
 
     public async Task RunAsync(ProjectDoc project, CancellationToken ct)
     {
         _log($"开始执行「{project.Name}」，共 {project.Steps.Count} 个节点");
+        // 执行前环境校验：对比当前屏幕与录制基线，输出到执行日志（复用现有 logs 上报渠道）。
+        CheckExecutionEnvironment(project);
         // 注意：人工确认状态与找图锚点只在执行器实例内累积，不在每轮 RunAsync 开头清空。
         // 循环任务由同一个执行器重复调用 RunAsync，锚点（上一行命中位置）正是下一轮最有用的先验；
         // 每次全新执行都会新建执行器，实例销毁时状态自然重置。
