@@ -716,53 +716,6 @@ button:disabled { opacity: .45; cursor: not-allowed; }
       </table>
     </div>
     <p class="hint">实时显示每台终端的负载：闲置 / 运行中 / 满载。满载的终端下发任务时会自动跳过，由空闲终端执行。</p>
-
-    <h4>服务器识别实时统计</h4>
-    <div class="telemetry-grid">
-      <div class="telemetry-card">
-        <div class="telemetry-label">视觉识别调用</div>
-        <div class="telemetry-value" id="tmVisionCalls">0</div>
-        <div class="telemetry-sub" id="tmVisionSub">命中 0 · 平均 0ms</div>
-      </div>
-      <div class="telemetry-card">
-        <div class="telemetry-label">文字识别调用</div>
-        <div class="telemetry-value" id="tmOcrCalls">0</div>
-        <div class="telemetry-sub" id="tmOcrSub">命中 0 · 平均 0ms</div>
-      </div>
-      <div class="telemetry-card">
-        <div class="telemetry-label">累计计算耗时</div>
-        <div class="telemetry-value" id="tmTotalMs">0</div>
-        <div class="telemetry-sub" id="tmTotalSub">0 次调用</div>
-      </div>
-    </div>
-    <div class="table-wrap">
-      <table class="telemetry-table">
-        <thead><tr><th>时间</th><th>类型</th><th>耗时</th><th>规模</th><th>结果</th></tr></thead>
-        <tbody id="tmEntries"><tr><td colspan="5" class="telemetry-empty">暂无识别调用记录</td></tr></tbody>
-      </table>
-    </div>
-    <p class="hint">每 3 秒自动刷新。显示服务器实际参与的识别计算次数、耗时与命中情况，用于验证服务端兜底/识别是否真实生效。</p>
-
-    <h4>异常分析与恢复</h4>
-    <div class="telemetry-grid">
-      <div class="telemetry-card">
-        <div class="telemetry-label">最近失败总数</div>
-        <div class="telemetry-value" id="incTotal">0</div>
-        <div class="telemetry-sub" id="incTotalSub">近 50 条</div>
-      </div>
-      <div class="telemetry-card">
-        <div class="telemetry-label">按类型分布</div>
-        <div class="telemetry-value" id="incBreakdown">—</div>
-        <div class="telemetry-sub" id="incBreakdownSub">找图 / 文字 / 环境 / 网络</div>
-      </div>
-    </div>
-    <div class="table-wrap">
-      <table class="telemetry-table">
-        <thead><tr><th>时间</th><th>项目</th><th>终端</th><th>分类</th><th>错误 / 恢复建议</th></tr></thead>
-        <tbody id="incEntries"><tr><td colspan="5" class="telemetry-empty">暂无失败执行记录</td></tr></tbody>
-      </table>
-    </div>
-    <p class="hint">自动聚合最近失败执行，按错误模式分类并给出恢复建议。人工复核失败原因后，可从对应失败卡片续执行。</p>
   </section>
   </div>
 
@@ -1347,8 +1300,6 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     if (tab === 'executions' && typeof loadExecutions === 'function') loadExecutions();
     if (tab === 'logs' && typeof loadLogs === 'function') loadLogs();
     if (tab === 'advanced') loadAdvancedSwitches();
-    if (tab === 'advanced') startTelemetryPolling();
-    if (tab === 'advanced') refreshIncidents();
   });
 });
 
